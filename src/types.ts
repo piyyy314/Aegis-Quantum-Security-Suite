@@ -18,8 +18,11 @@ export interface FimLog {
   timestamp: string;
   filename: string;
   path: string;
+  content: string;
+  baselineContent: string;
   event: "MODIFY" | "RESTORE" | "INTEGRITY_VERIFIED";
   hash: string;
+  baselineHash: string;
   status: "TAMPERED" | "HEALED" | "PRISTINE";
 }
 
@@ -41,12 +44,14 @@ export interface SbomComponent {
   algorithm: string;
   riskLevel: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "ACCEPTABLE";
   migrationTarget: string;
+  notes?: string;
 }
 
 export interface KeypairData {
   algorithm: string;
   publicKey: string;
   privateKey: string;
+  fingerprintSha256: string;
   strengthBits: number;
   nistLevel: number;
   estimatedLifetime: string;
@@ -60,21 +65,22 @@ export interface PqcAlgorithm {
   description: string;
   strengthBits: number;
   keySize: string;
+  byteLength: number;
 }
 
 export interface GbsState {
-  photonLossRate: number; // 0 to 100
-  modeDensity: number; // 10 to 100
-  bondDimension: number; // 2 to 64
+  photonLossRate: number;
+  modeDensity: number;
+  bondDimension: number;
   entanglementEntropy: number;
   singularValueDecay: number[];
-  classicalSpeedup: number; // ratio vs quantum
+  classicalSpeedup: number;
   totalModes: number;
   detectedPhotons: number;
 }
 
-// QKD BB84 / E91 Protocol Simulation Types
-export type QkdBasis = "+" | "×"; // + is rectilinear, × is diagonal
+// QKD BB84 Protocol Simulation Types
+export type QkdBasis = "+" | "×";
 export type QkdState = "|0⟩" | "|1⟩" | "|+⟩" | "|-⟩";
 
 export interface QkdPulse {
@@ -87,6 +93,7 @@ export interface QkdPulse {
   eveBit?: 0 | 1;
   bobBasis: QkdBasis;
   bobMeasurement: 0 | 1;
+  photonLost: boolean;
   basisMatch: boolean;
   isError: boolean;
   retainedInKey: boolean;
@@ -94,9 +101,11 @@ export interface QkdPulse {
 
 export interface QkdSessionStats {
   pulsesSent: number;
+  pulsesDetected: number;
   siftedBits: number;
   matchingBasesRate: number;
   qberPercent: number;
+  secretKeyRate: number;
   errorThresholdExceeded: boolean;
   eavesdroppingDetected: boolean;
   finalSecretKey: string;
@@ -112,11 +121,9 @@ export interface HndlAsset {
   pqcTarget: string;
   shelfLifeYears: number; // X in Mosca's Theorem
   migrationYears: number; // Y in Mosca's Theorem
-  estimatedCrqcYears: number; // Z in Mosca's Theorem
   dataVolumeGb: number;
   sensitivityLevel: "TOP_SECRET" | "CONFIDENTIAL" | "RESTRICTED" | "CRITICAL";
-  breachWindowYears: number; // (X + Y) - Z
-  status: "EXPOSED" | "VULNERABLE" | "ON_TRACK" | "PROTECTED";
+  migrated?: boolean;
 }
 
 // Hybrid Classical + PQC TLS 1.3 / X.509 Certificate Types
@@ -170,4 +177,14 @@ export interface FaultInjectionScenario {
   bitsLeaked: number;
   keyRecovered: boolean;
   defenseStatus: "BYPASSED" | "DETECTED_HALTED" | "RESISTANT";
+}
+
+export interface ServerHealthStatus {
+  status: string;
+  timestamp: string;
+  uptimeSeconds: number;
+  rssMb: number;
+  heapUsedMb: number;
+  nodeVersion: string;
+  geminiConfigured: boolean;
 }

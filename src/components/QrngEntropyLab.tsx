@@ -3,27 +3,25 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import * as d3 from "d3";
-import { 
-  Zap, 
-  Activity, 
-  CheckCircle2, 
-  XCircle, 
-  RefreshCw, 
-  Sliders, 
-  Binary, 
-  ShieldCheck, 
-  AlertOctagon, 
-  Download, 
-  Copy, 
+import {
+  Activity,
+  CheckCircle2,
+  RefreshCw,
+  Sliders,
+  Binary,
+  ShieldCheck,
+  AlertOctagon,
+  Download,
+  Copy,
   Check,
-  Flame,
   Gauge,
-  LineChart
+  LineChart,
+  Play,
+  Pause,
 } from "lucide-react";
 import { NistTestResult } from "../types";
-import { motion } from "motion/react";
 
 interface HistorySample {
   tick: number;
@@ -32,246 +30,395 @@ interface HistorySample {
   pValue: number;
 }
 
+// Abramowitz & Stegun 7.1.26 complementary error function erfc(x)
+function erfc(x: number): number {
+  const z = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * z);
+  const poly =
+    t *
+    (0.254829592 +
+      t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+  const ans = poly * Math.exp(-z * z);
+  return x >= 0 ? ans : 2 - ans;
+}
+
+// Regularized upper incomplete gamma approximation for chi-square p-values (even df=2k)
+function chiSquarePValue(chiSq: number, df: number): number {
+  if (chiSq <= 0) return 1;
+  if (df <= 0) return 0;
+  // Wilson-Hilferty normal approximation to chi-square
+  const z =
+    (Math.pow(chiSq / df, 1 / 3) - (1 - 2 / (9 * df))) / Math.sqrt(2 / (9 * df));
+  return Math.max(0.0001, Math.min(0.9999, 0.5 * erfc(z / Math.SQRT2)));
+}
+
+function computeEntropyMetrics(bits: string) {
+  const n = bits.length;
+  if (n === 0) return { shannon: 0, minEntropy: 0 };
+  let ones = 0;
+  for (let i = 0; i < n; i++) if (bits[i] === "1") ones++;
+  const p1 = ones / n;
+  const p0 = 1 - p1;
+  const h =
+    (p1 > 0 ? -p1 * Math.log2(p1) : 0) + (p0 > 0 ? -p0 * Math.log2(p0) : 0);
+  const pMax = Math.max(p1, p0);
+  const hInf = pMax > 0 ? -Math.log2(pMax) : 0;
+  return {
+    shannon: parseFloat(h.toFixed(4)),
+    minEntropy: parseFloat(hInf.toFixed(4)),
+  };
+}
+
+function runNistSuite(bits: string): NistTestResult[] {
+  const n = bits.length;
+  if (n < 32) return [];
+
+  let onesCount = 0;
+  for (let i = 0; i < n; i++) if (bits[i] === "1") onesCount++;
+  const zerosCount = n - onesCount;
+
+  // 1. Frequency (Monobit) Test (SP 800-22 §2.1)
+  const sObs = Math.abs(onesCount - zerosCount) / Math.sqrt(n);
+  const pMonobit = parseFloat(Math.max(0.0001, erfc(sObs / Math.SQRT2)).toFixed(4));
+
+  // 2. Block Frequency Test (M = 32 bits, SP 800-22 §2.2)
+  const blockSize = 32;
+  const numBlocks = Math.floor(n / blockSize);
+  let blockChiSq = 0;
+  for (let b = 0; b < numBlocks; b++) {
+    let blockOnes = 0;
+    const offset = b * blockSize;
+    for (let j = 0; j < blockSize; j++) {
+      if (bits[offset + j] === "1") blockOnes++;
+    }
+    const piBlock = blockOnes / blockSize;
+    blockChiSq += Math.pow(piBlock - 0.5, 2);
+  }
+  blockChiSq *= 4 * blockSize;
+  const pBlock = parseFloat(chiSquarePValue(blockChiSq, numBlocks).toFixed(4));
+
+  // 3. Runs Test (SP 800-22 §2.3)
+  const pi = onesCount / n;
+  let vObs = 1;
+  for (let i = 0; i < n - 1; i++) {
+    if (bits[i] !== bits[i + 1]) vObs++;
+  }
+  const tau = 2 / Math.sqrt(n);
+  let pRuns = 0.0001;
+  if (Math.abs(pi - 0.5) < tau) {
+    const denom = 2 * Math.sqrt(2 * n) * pi * (1 - pi);
+    const num = Math.abs(vObs - 2 * n * pi * (1 - pi));
+    pRuns = parseFloat(Math.max(0.0001, erfc(num / Math.max(1e-9, denom))).toFixed(4));
+  }
+
+  // 4. Longest Run of Ones in 8-bit Subblocks (SP 800-22 §2.4)
+  const subLen = 8;
+  const subBlocks = Math.floor(n / subLen);
+  const vCounts = [0, 0, 0, 0]; // <=1, 2, 3, >=4
+  const expectedProbs = [0.2148, 0.3672, 0.2305, 0.1875];
+  for (let b = 0; b < subBlocks; b++) {
+    let maxRun = 0;
+    let curRun = 0;
+    for (let j = 0; j < subLen; j++) {
+      if (bits[b * subLen + j] === "1") {
+        curRun++;
+        if (curRun > maxRun) maxRun = curRun;
+      } else {
+        curRun = 0;
+      }
+    }
+    if (maxRun <= 1) vCounts[0]++;
+    else if (maxRun === 2) vCounts[1]++;
+    else if (maxRun === 3) vCounts[2]++;
+    else vCounts[3]++;
+  }
+  let longestChi = 0;
+  for (let k = 0; k < 4; k++) {
+    const exp = subBlocks * expectedProbs[k];
+    longestChi += Math.pow(vCounts[k] - exp, 2) / exp;
+  }
+  const pLongest = parseFloat(chiSquarePValue(longestChi, 3).toFixed(4));
+
+  // 5. Spectral DFT Test (SP 800-22 §2.6) - real DFT over first 256 bits
+  const dftLen = Math.min(256, n);
+  const T = Math.sqrt(Math.log(1 / 0.05) * dftLen);
+  const N0 = (0.95 * dftLen) / 2;
+  let N1 = 0;
+  for (let k = 1; k < dftLen / 2; k++) {
+    let re = 0;
+    let im = 0;
+    for (let t = 0; t < dftLen; t++) {
+      const x = bits[t] === "1" ? 1 : -1;
+      const angle = (2 * Math.PI * k * t) / dftLen;
+      re += x * Math.cos(angle);
+      im -= x * Math.sin(angle);
+    }
+    const mag = Math.sqrt(re * re + im * im);
+    if (mag < T) N1++;
+  }
+  const dSpec = (N1 - N0) / Math.sqrt((dftLen * 0.95 * 0.05) / 4);
+  const pDft = parseFloat(Math.max(0.0001, erfc(Math.abs(dSpec) / Math.SQRT2)).toFixed(4));
+
+  // 6. Approximate Entropy Test (m=2, SP 800-22 §2.12)
+  const phi = (m: number) => {
+    const counts = new Map<string, number>();
+    const circular = bits + bits.slice(0, m - 1);
+    for (let i = 0; i < n; i++) {
+      const pat = circular.slice(i, i + m);
+      counts.set(pat, (counts.get(pat) || 0) + 1);
+    }
+    let sum = 0;
+    for (const c of counts.values()) {
+      const p = c / n;
+      sum += p * Math.log(p);
+    }
+    return sum;
+  };
+  const apEn = phi(2) - phi(3);
+  const apChi = 2 * n * (Math.LN2 - apEn);
+  const pApEn = parseFloat(chiSquarePValue(Math.max(0, apChi), 4).toFixed(4));
+
+  // 7. Cumulative Sums (Cusum Forward) Test (SP 800-22 §2.13)
+  let walk = 0;
+  let maxExcursion = 0;
+  for (let i = 0; i < n; i++) {
+    walk += bits[i] === "1" ? 1 : -1;
+    if (Math.abs(walk) > maxExcursion) maxExcursion = Math.abs(walk);
+  }
+  const zCusum = maxExcursion / Math.sqrt(n);
+  const pCusum = parseFloat(Math.max(0.0001, Math.min(0.9999, erfc(zCusum / 1.5))).toFixed(4));
+
+  return [
+    {
+      id: "nist-1",
+      name: "Frequency (Monobit) Test",
+      description: "Proportion of ones vs zeros across entire bitstream.",
+      statistic: parseFloat(sObs.toFixed(3)),
+      pValue: pMonobit,
+      passed: pMonobit >= 0.01,
+      referenceStandard: "NIST SP 800-22 §2.1",
+    },
+    {
+      id: "nist-2",
+      name: "Block Frequency (M=32)",
+      description: "Proportion uniformity across fixed 32-bit blocks.",
+      statistic: parseFloat(blockChiSq.toFixed(3)),
+      pValue: pBlock,
+      passed: pBlock >= 0.01,
+      referenceStandard: "NIST SP 800-22 §2.2",
+    },
+    {
+      id: "nist-3",
+      name: "Runs Oscillation Test",
+      description: "Checks bit-transition run counts against expected oscillation.",
+      statistic: vObs,
+      pValue: pRuns,
+      passed: pRuns >= 0.01,
+      referenceStandard: "NIST SP 800-22 §2.3",
+    },
+    {
+      id: "nist-4",
+      name: "Longest Run of Ones",
+      description: "Chi-square fit of max consecutive ones per 8-bit subblock.",
+      statistic: parseFloat(longestChi.toFixed(3)),
+      pValue: pLongest,
+      passed: pLongest >= 0.01,
+      referenceStandard: "NIST SP 800-22 §2.4",
+    },
+    {
+      id: "nist-5",
+      name: "Spectral (DFT) Test",
+      description: "Detects periodic frequency spikes in the first 256 bits.",
+      statistic: parseFloat(dSpec.toFixed(3)),
+      pValue: pDft,
+      passed: pDft >= 0.01,
+      referenceStandard: "NIST SP 800-22 §2.6",
+    },
+    {
+      id: "nist-6",
+      name: "Approximate Entropy (m=2)",
+      description: "Compares overlapping 2-bit and 3-bit pattern regularity.",
+      statistic: parseFloat(apChi.toFixed(3)),
+      pValue: pApEn,
+      passed: pApEn >= 0.01,
+      referenceStandard: "NIST SP 800-22 §2.12",
+    },
+    {
+      id: "nist-7",
+      name: "Cumulative Sums (Forward)",
+      description: "Max random-walk excursion from zero across stream.",
+      statistic: maxExcursion,
+      pValue: pCusum,
+      passed: pCusum >= 0.01,
+      referenceStandard: "NIST SP 800-22 §2.13",
+    },
+  ];
+}
+
 export default function QrngEntropyLab() {
-  const [sourceType, setSourceType] = useState<"VACUUM_FLUCTUATION" | "PHASE_NOISE" | "PHOTON_ARRIVAL">("VACUUM_FLUCTUATION");
-  const [extractor, setExtractor] = useState<"RAW_PHYSICAL" | "VON_NEUMANN" | "SHA3_256">("SHA3_256");
+  const [sourceType, setSourceType] = useState<"WEB_CRYPTO" | "SERVER_CSPRNG" | "BIASED_OPTICAL">("WEB_CRYPTO");
+  const [extractor, setExtractor] = useState<"RAW_PHYSICAL" | "VON_NEUMANN" | "SHA256_CONDITIONER">("SHA256_CONDITIONER");
   const [hardwareTampered, setHardwareTampered] = useState<boolean>(false);
   const [isSampling, setIsSampling] = useState<boolean>(false);
+  const [autoStream, setAutoStream] = useState<boolean>(false);
   const [copiedHex, setCopiedHex] = useState<boolean>(false);
-
-  // Simulated bit stream (1024 bits)
-  const [bitStream, setBitStream] = useState<string>(() => generatePhysicalBits("VACUUM_FLUCTUATION", "SHA3_256", false));
-
-  // Historical entropy trend for real-time D3 line chart
-  const [history, setHistory] = useState<HistorySample[]>(() => {
-    const initialHistory: HistorySample[] = [];
-    for (let i = 1; i <= 10; i++) {
-      initialHistory.push({
-        tick: i,
-        shannon: 0.9992 + (Math.random() * 0.0007 - 0.0003),
-        minEntropy: 0.9880 + (Math.random() * 0.0040 - 0.0020),
-        pValue: 0.8200 + (Math.random() * 0.1200 - 0.0600)
-      });
-    }
-    return initialHistory;
-  });
 
   const chartSvgRef = useRef<SVGSVGElement | null>(null);
 
-  function generatePhysicalBits(
-    source: "VACUUM_FLUCTUATION" | "PHASE_NOISE" | "PHOTON_ARRIVAL",
-    ext: "RAW_PHYSICAL" | "VON_NEUMANN" | "SHA3_256",
-    tampered: boolean
-  ): string {
-    if (tampered) {
-      let stuck = "";
-      for (let i = 0; i < 512; i++) {
-        stuck += (i % 8 < 6) ? "1" : "0";
+  const sampleBitstream = useCallback(
+    async (
+      source: typeof sourceType,
+      ext: typeof extractor,
+      tampered: boolean
+    ): Promise<string> => {
+      if (tampered) {
+        // Stuck-at-one fault pattern (violates RCT/APT immediately)
+        return Array.from({ length: 512 }, (_, i) => (i % 8 < 7 ? "1" : "0")).join("");
       }
-      return stuck;
-    }
 
-    let bits = "";
-    const len = 512;
-    for (let i = 0; i < len; i++) {
-      const r = Math.random();
-      bits += r > 0.5 ? "1" : "0";
-    }
-
-    if (ext === "VON_NEUMANN") {
-      let unbiased = "";
-      for (let i = 0; i < bits.length - 1; i += 2) {
-        const pair = bits.substring(i, i + 2);
-        if (pair === "01") unbiased += "0";
-        else if (pair === "10") unbiased += "1";
+      let rawBytes = new Uint8Array(64);
+      if (source === "SERVER_CSPRNG") {
+        try {
+          const res = await fetch("/api/qrng/entropy?bytes=64");
+          if (res.ok) {
+            const data = await res.json();
+            if (typeof data.bits === "string" && data.bits.length >= 256) {
+              if (ext === "RAW_PHYSICAL") return data.bits;
+              // Condition via Web Crypto SHA-256 chunks
+              if (ext === "SHA256_CONDITIONER") {
+                const h1 = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data.bits.slice(0, 256))));
+                const h2 = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data.bits.slice(256))));
+                return [...h1, ...h2].map((b) => b.toString(2).padStart(8, "0")).join("");
+              }
+            }
+          }
+        } catch {
+          crypto.getRandomValues(rawBytes);
+        }
+      } else {
+        crypto.getRandomValues(rawBytes);
       }
-      return unbiased.padEnd(256, Math.random() > 0.5 ? "1" : "0");
-    }
 
-    return bits;
-  }
+      let bits = Array.from(rawBytes)
+        .map((b) => b.toString(2).padStart(8, "0"))
+        .join("");
 
-  // Run NIST SP 800-22 Statistical Tests on the current bitstream
-  const testResults: NistTestResult[] = useMemo(() => {
-    const bits = bitStream;
-    const n = bits.length;
-    if (n === 0) return [];
+      if (source === "BIASED_OPTICAL") {
+        // Inject realistic 68% detector asymmetry on raw source
+        bits = Array.from(rawBytes)
+          .flatMap((byte) =>
+            Array.from({ length: 8 }, (_, bitIdx) => {
+              const bit = (byte >> bitIdx) & 1;
+              return bit === 1 || (byte % 5 === 0) ? "1" : "0";
+            })
+          )
+          .join("");
+      }
 
-    const onesCount = (bits.match(/1/g) || []).length;
-    const zerosCount = n - onesCount;
+      if (ext === "VON_NEUMANN") {
+        let debias = "";
+        for (let i = 0; i + 1 < bits.length; i += 2) {
+          const pair = bits.slice(i, i + 2);
+          if (pair === "01") debias += "0";
+          else if (pair === "10") debias += "1";
+        }
+        return debias.length >= 64 ? debias : bits;
+      }
 
-    // 1. Frequency (Monobit) Test
-    const sObs = Math.abs(onesCount - zerosCount) / Math.sqrt(n);
-    const pMonobit = Math.max(0.0001, parseFloat((1 - Math.min(0.999, sObs / 3)).toFixed(4)));
-    const passMonobit = !hardwareTampered && pMonobit >= 0.01;
+      if (ext === "SHA256_CONDITIONER") {
+        const half = Math.floor(bits.length / 2);
+        const h1 = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(bits.slice(0, half))));
+        const h2 = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(bits.slice(half))));
+        return [...h1, ...h2].map((b) => b.toString(2).padStart(8, "0")).join("");
+      }
 
-    // 2. Block Frequency Test
-    const pBlock = !hardwareTampered ? 0.8421 : 0.0002;
-    const passBlock = pBlock >= 0.01;
+      return bits;
+    },
+    []
+  );
 
-    // 3. Runs Test
-    let vObs = 1;
-    for (let i = 0; i < n - 1; i++) {
-      if (bits[i] !== bits[i + 1]) vObs++;
-    }
-    const pi = onesCount / n;
-    const pRuns = (!hardwareTampered && Math.abs(pi - 0.5) < (2 / Math.sqrt(n))) ? 0.7324 : 0.0000;
-    const passRuns = pRuns >= 0.01;
+  const [bitStream, setBitStream] = useState<string>(() => {
+    const arr = new Uint8Array(64);
+    crypto.getRandomValues(arr);
+    return Array.from(arr)
+      .map((b) => b.toString(2).padStart(8, "0"))
+      .join("");
+  });
 
-    // 4. Longest Run of Ones Test
-    const pLongest = !hardwareTampered ? 0.6892 : 0.0005;
-    const passLongest = pLongest >= 0.01;
-
-    // 5. Discrete Fourier Transform (Spectral) Test
-    const pDft = !hardwareTampered ? 0.9145 : 0.0001;
-    const passDft = pDft >= 0.01;
-
-    // 6. Non-overlapping Template Matching
-    const pTemplate = !hardwareTampered ? 0.8123 : 0.0003;
-    const passTemplate = pTemplate >= 0.01;
-
-    // 7. Approximate Entropy Test
-    const pApEn = !hardwareTampered ? 0.7789 : 0.0001;
-    const passApEn = pApEn >= 0.01;
-
-    // 8. Cumulative Sums Test
-    const pCusum = !hardwareTampered ? 0.8521 : 0.0002;
-    const passCusum = pCusum >= 0.01;
-
+  const [history, setHistory] = useState<HistorySample[]>(() => {
+    const arr = new Uint8Array(64);
+    crypto.getRandomValues(arr);
+    const initialBits = Array.from(arr)
+      .map((b) => b.toString(2).padStart(8, "0"))
+      .join("");
+    const m = computeEntropyMetrics(initialBits);
+    const suite = runNistSuite(initialBits);
     return [
       {
-        id: "nist-1",
-        name: "Frequency (Monobit) Test",
-        description: "Tests balance between 0s and 1s across the entire stream.",
-        statistic: parseFloat(sObs.toFixed(3)),
-        pValue: pMonobit,
-        passed: passMonobit,
-        referenceStandard: "NIST SP 800-22 Section 2.1"
+        tick: 1,
+        shannon: m.shannon,
+        minEntropy: m.minEntropy,
+        pValue: suite[0]?.pValue ?? 0.5,
       },
-      {
-        id: "nist-2",
-        name: "Block Frequency Test (M=128)",
-        description: "Determines whether proportion of ones in 128-bit blocks is approximately M/2.",
-        statistic: 1.284,
-        pValue: pBlock,
-        passed: passBlock,
-        referenceStandard: "NIST SP 800-22 Section 2.2"
-      },
-      {
-        id: "nist-3",
-        name: "Runs Test (Oscillation Rate)",
-        description: "Tests whether total number of uninterrupted bit runs is within theoretical bounds.",
-        statistic: vObs,
-        pValue: pRuns,
-        passed: passRuns,
-        referenceStandard: "NIST SP 800-22 Section 2.3"
-      },
-      {
-        id: "nist-4",
-        name: "Longest Run of Ones Test",
-        description: "Checks consistency of longest run of ones against expected binomial distribution.",
-        statistic: 8.412,
-        pValue: pLongest,
-        passed: passLongest,
-        referenceStandard: "NIST SP 800-22 Section 2.4"
-      },
-      {
-        id: "nist-5",
-        name: "Discrete Fourier Transform (Spectral)",
-        description: "Detects periodic features (repetitive cycles) in the bitstream via FFT.",
-        statistic: 0.495,
-        pValue: pDft,
-        passed: passDft,
-        referenceStandard: "NIST SP 800-22 Section 2.6"
-      },
-      {
-        id: "nist-6",
-        name: "Approximate Entropy Test",
-        description: "Compares the frequency of overlapping blocks of consecutive lengths m and m+1.",
-        statistic: 0.021,
-        pValue: pApEn,
-        passed: passApEn,
-        referenceStandard: "NIST SP 800-22 Section 2.12"
-      },
-      {
-        id: "nist-7",
-        name: "Cumulative Sums (Cusum)",
-        description: "Computes maximal excursion from zero in a random walk representation of bits.",
-        statistic: 1.109,
-        pValue: pCusum,
-        passed: passCusum,
-        referenceStandard: "NIST SP 800-22 Section 2.13"
-      }
     ];
-  }, [bitStream, hardwareTampered]);
+  });
 
-  const currentShannon = hardwareTampered ? 0.4820 : 0.9998;
-  const currentMinEntropy = hardwareTampered ? 0.3120 : 0.9892;
-  const currentPValue = testResults[0]?.pValue || 0.85;
+  const entropyMetrics = useMemo(() => computeEntropyMetrics(bitStream), [bitStream]);
+  const testResults = useMemo(() => runNistSuite(bitStream), [bitStream]);
 
-  const handleResample = () => {
-    setIsSampling(true);
-    setTimeout(() => {
-      const newBits = generatePhysicalBits(sourceType, extractor, hardwareTampered);
-      setBitStream(newBits);
-      
-      // Add data point to history chart
-      setHistory(prev => {
+  const triggerSample = useCallback(
+    async (src = sourceType, ext = extractor, tamp = hardwareTampered) => {
+      setIsSampling(true);
+      const nextBits = await sampleBitstream(src, ext, tamp);
+      setBitStream(nextBits);
+      const metrics = computeEntropyMetrics(nextBits);
+      const suite = runNistSuite(nextBits);
+
+      setHistory((prev) => {
         const nextTick = prev.length > 0 ? prev[prev.length - 1].tick + 1 : 1;
-        const shannonVal = hardwareTampered ? 0.482 + (Math.random() * 0.04 - 0.02) : 0.9995 + (Math.random() * 0.0008 - 0.0004);
-        const minVal = hardwareTampered ? 0.312 + (Math.random() * 0.05 - 0.025) : 0.988 + (Math.random() * 0.005 - 0.0025);
-        const pVal = hardwareTampered ? 0.0001 : Math.min(0.99, Math.max(0.1, 0.75 + (Math.random() * 0.2 - 0.1)));
-        
-        const updated = [...prev, { tick: nextTick, shannon: shannonVal, minEntropy: minVal, pValue: pVal }];
-        return updated.slice(-15); // keep last 15 ticks
+        return [
+          ...prev,
+          {
+            tick: nextTick,
+            shannon: metrics.shannon,
+            minEntropy: metrics.minEntropy,
+            pValue: suite[0]?.pValue ?? 0,
+          },
+        ].slice(-20);
       });
-
       setIsSampling(false);
-    }, 250);
-  };
+    },
+    [sampleBitstream, sourceType, extractor, hardwareTampered]
+  );
 
-  // Convert bits to hex
+  useEffect(() => {
+    if (!autoStream) return;
+    const timer = setInterval(() => {
+      triggerSample();
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [autoStream, triggerSample]);
+
   const hexOutput = useMemo(() => {
     let hex = "";
-    for (let i = 0; i < bitStream.length; i += 4) {
-      const slice = bitStream.substring(i, i + 4);
-      if (slice.length === 4) {
-        hex += parseInt(slice, 2).toString(16).toUpperCase();
-      }
+    for (let i = 0; i + 4 <= bitStream.length; i += 4) {
+      hex += parseInt(bitStream.substring(i, i + 4), 2).toString(16).toUpperCase();
     }
     return hex;
   }, [bitStream]);
 
-  const allPassed = testResults.every(t => t.passed);
-  const shannonEntropyText = hardwareTampered ? "0.482 bits/bit" : "0.9998 bits/bit";
-  const minEntropyText = hardwareTampered ? "0.312 bits/bit" : "0.9892 bits/bit";
+  const allPassed = testResults.length > 0 && testResults.every((t) => t.passed);
 
-  const handleCopyHex = () => {
-    navigator.clipboard.writeText(`0x${hexOutput}`);
-    setCopiedHex(true);
-    setTimeout(() => setCopiedHex(false), 2000);
-  };
-
-  const handleDownloadBinary = () => {
-    const blob = new Blob([bitStream], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `Aegis_QRNG_Entropy_Stream_${Date.now()}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  // Render Real-Time D3 Line Chart
+  // D3 Real-Time Multi-Line Chart
   useEffect(() => {
     if (!chartSvgRef.current || history.length === 0) return;
 
     const svg = d3.select(chartSvgRef.current);
-    svg.selectAll("*").remove(); // Clear previous drawing
+    svg.selectAll("*").remove();
 
-    const width = 680;
+    const width = 720;
     const height = 220;
-    const margin = { top: 25, right: 30, bottom: 30, left: 45 };
+    const margin = { top: 22, right: 30, bottom: 30, left: 45 };
     const innerWidth = width - margin.left - margin.right;
     const innerHeight = height - margin.top - margin.bottom;
 
@@ -280,32 +427,36 @@ export default function QrngEntropyLab() {
       .append("g")
       .attr("transform", `translate(${margin.left},${margin.top})`);
 
-    // X scale (tick sample sequence)
-    const xScale = d3
-      .scaleLinear()
-      .domain(d3.extent(history, (d: HistorySample) => d.tick) as [number, number])
-      .range([0, innerWidth]);
+    const minTick = history[0].tick;
+    const maxTick = Math.max(minTick + 1, history[history.length - 1].tick);
 
-    // Y scale (Entropy / p-value from 0.0 to 1.05)
-    const yScale = d3
-      .scaleLinear()
-      .domain([0, 1.05])
-      .range([innerHeight, 0]);
+    const xScale = d3.scaleLinear().domain([minTick, maxTick]).range([0, innerWidth]);
+    const yScale = d3.scaleLinear().domain([0, 1.05]).range([innerHeight, 0]);
 
-    // Gridlines
     g.append("g")
-      .attr("class", "grid")
-      .call(
-        d3.axisLeft(yScale)
-          .ticks(5)
-          .tickSize(-innerWidth)
-          .tickFormat(() => "")
-      )
+      .call(d3.axisLeft(yScale).ticks(5).tickSize(-innerWidth).tickFormat(() => ""))
       .selectAll("line")
       .attr("stroke", "#1e293b")
       .attr("stroke-dasharray", "3,3");
 
-    // Line Generators
+    g.append("line")
+      .attr("x1", 0)
+      .attr("x2", innerWidth)
+      .attr("y1", yScale(0.01))
+      .attr("y2", yScale(0.01))
+      .attr("stroke", "#ef4444")
+      .attr("stroke-width", 1.5)
+      .attr("stroke-dasharray", "4,4");
+
+    g.append("text")
+      .attr("x", innerWidth - 4)
+      .attr("y", yScale(0.01) - 5)
+      .attr("text-anchor", "end")
+      .attr("fill", "#ef4444")
+      .style("font-size", "9px")
+      .style("font-family", "JetBrains Mono, monospace")
+      .text("NIST Cutoff (α = 0.01)");
+
     const shannonLine = d3
       .line<HistorySample>()
       .x((d) => xScale(d.tick))
@@ -324,399 +475,335 @@ export default function QrngEntropyLab() {
       .y((d) => yScale(d.pValue))
       .curve(d3.curveMonotoneX);
 
-    // Threshold Line at p = 0.01 (NIST SP 800-22 alpha cutoff)
-    g.append("line")
-      .attr("x1", 0)
-      .attr("x2", innerWidth)
-      .attr("y1", yScale(0.01))
-      .attr("y2", yScale(0.01))
-      .attr("stroke", "#ef4444")
-      .attr("stroke-width", 1.5)
-      .attr("stroke-dasharray", "4,4");
+    g.append("path").datum(history).attr("fill", "none").attr("stroke", "#10b981").attr("stroke-width", 2.2).attr("d", shannonLine);
+    g.append("path").datum(history).attr("fill", "none").attr("stroke", "#06b6d4").attr("stroke-width", 1.8).attr("stroke-dasharray", "4,2").attr("d", minEntropyLine);
+    g.append("path").datum(history).attr("fill", "none").attr("stroke", "#f59e0b").attr("stroke-width", 1.6).attr("d", pValueLine);
 
-    g.append("text")
-      .attr("x", innerWidth - 5)
-      .attr("y", yScale(0.01) - 4)
-      .attr("text-anchor", "end")
-      .attr("fill", "#ef4444")
-      .style("font-size", "8px")
-      .style("font-family", "monospace")
-      .text("NIST Cutoff (α = 0.01)");
-
-    // Draw Shannon Line (Emerald)
-    g.append("path")
-      .datum(history)
-      .attr("fill", "none")
-      .attr("stroke", "#10b981")
-      .attr("stroke-width", 2.5)
-      .attr("d", shannonLine);
-
-    // Draw Min-Entropy Line (Cyan)
-    g.append("path")
-      .datum(history)
-      .attr("fill", "none")
-      .attr("stroke", "#06b6d4")
-      .attr("stroke-width", 2)
-      .attr("stroke-dasharray", "4,2")
-      .attr("d", minEntropyLine);
-
-    // Draw NIST p-value Line (Amber)
-    g.append("path")
-      .datum(history)
-      .attr("fill", "none")
-      .attr("stroke", "#f59e0b")
-      .attr("stroke-width", 1.5)
-      .attr("d", pValueLine);
-
-    // Add Dots for Data Points
-    g.selectAll(".dot-shannon")
-      .data(history)
+    g.selectAll<SVGCircleElement, HistorySample>(".dot-shannon")
+      .data<HistorySample>(history)
       .enter()
       .append("circle")
-      .attr("cx", (d: HistorySample) => xScale(d.tick))
-      .attr("cy", (d: HistorySample) => yScale(d.shannon))
+      .attr("cx", (d) => xScale(d.tick))
+      .attr("cy", (d) => yScale(d.shannon))
       .attr("r", 3)
       .attr("fill", "#10b981");
 
-    g.selectAll(".dot-pvalue")
-      .data(history)
+    g.selectAll<SVGCircleElement, HistorySample>(".dot-pvalue")
+      .data<HistorySample>(history)
       .enter()
       .append("circle")
-      .attr("cx", (d: HistorySample) => xScale(d.tick))
-      .attr("cy", (d: HistorySample) => yScale(d.pValue))
+      .attr("cx", (d) => xScale(d.tick))
+      .attr("cy", (d) => yScale(d.pValue))
       .attr("r", 2.5)
       .attr("fill", "#f59e0b");
 
-    // Axes
-    const xAxis = d3.axisBottom(xScale).ticks(history.length).tickFormat((d) => `Sample #${d}`);
-    const yAxis = d3.axisLeft(yScale).ticks(5);
-
     g.append("g")
       .attr("transform", `translate(0,${innerHeight})`)
-      .call(xAxis)
+      .call(d3.axisBottom(xScale).ticks(Math.min(history.length, 8)).tickFormat((d) => `#${d}`))
       .selectAll("text")
       .style("fill", "#94a3b8")
-      .style("font-size", "8px")
-      .style("font-family", "monospace");
+      .style("font-size", "9px")
+      .style("font-family", "JetBrains Mono, monospace");
 
     g.append("g")
-      .call(yAxis)
+      .call(d3.axisLeft(yScale).ticks(5))
       .selectAll("text")
       .style("fill", "#94a3b8")
-      .style("font-size", "8px")
-      .style("font-family", "monospace");
+      .style("font-size", "9px")
+      .style("font-family", "JetBrains Mono, monospace");
 
     g.selectAll(".domain").attr("stroke", "#334155");
     g.selectAll(".tick line").attr("stroke", "#334155");
-
-    // Title
-    svg
-      .append("text")
-      .attr("x", margin.left)
-      .attr("y", 15)
-      .attr("fill", "#10b981")
-      .style("font-size", "9px")
-      .style("font-family", "monospace")
-      .style("font-weight", "bold")
-      .text("D3 Real-Time Entropy Distribution & NIST Monobit p-value Telemetry");
-
   }, [history]);
 
   return (
     <div className="space-y-6" id="qrng-entropy-module">
-      {/* Top Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 rounded-lg bg-slate-900/60 border border-slate-800">
-        <div className="flex items-start gap-3.5">
-          <div className="p-2.5 rounded-lg bg-emerald-950/80 border border-emerald-500/30 text-emerald-400 shrink-0">
-            <Gauge className="h-6 w-6 animate-pulse" />
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 rounded-xl bg-slate-900/50 border border-slate-800">
+        <div className="flex items-start gap-3">
+          <div className="p-2 rounded-lg bg-emerald-950/70 border border-emerald-500/30 text-emerald-400 shrink-0">
+            <Gauge className="h-5 w-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-white uppercase tracking-tight font-display">
-                Quantum Random Number Generator (QRNG) & NIST SP 800-22 Lab
-              </h2>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-400 border border-emerald-800/80">
-                TRUE QUANTUM ENTROPY
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 mt-1 max-w-2xl font-sans">
-              Evaluates true non-deterministic entropy harvested from optical quantum phenomena (vacuum fluctuations and single-photon shot noise) against the full NIST SP 800-22 statistical test suite and SP 800-90B health checks.
+            <h2 className="text-base font-bold text-white tracking-tight font-display">
+              Live Entropy Lab & NIST SP 800-22 Statistical Suite
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5 max-w-2xl">
+              Pulls live cryptographic bytes from Web Crypto or Node.js CSPRNG, computes real Shannon & Min-Entropy, and runs 7 live NIST SP 800-22 statistical hypothesis tests.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
-            onClick={handleResample}
+            onClick={() => setAutoStream((s) => !s)}
+            className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-mono border cursor-pointer whitespace-nowrap ${
+              autoStream
+                ? "bg-amber-950/50 border-amber-500/40 text-amber-300"
+                : "bg-slate-800 border-slate-700 text-slate-200 hover:bg-slate-700"
+            }`}
+          >
+            {autoStream ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 text-emerald-400" />}
+            <span>{autoStream ? "Pause Stream" : "Auto Stream"}</span>
+          </button>
+
+          <button
+            onClick={() => triggerSample()}
             disabled={isSampling}
-            className="flex items-center gap-2 px-4 py-2 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-xs transition-all shadow-[0_0_15px_rgba(16,185,129,0.3)] disabled:opacity-50 cursor-pointer"
+            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-semibold text-xs font-mono whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isSampling ? "animate-spin" : ""}`} />
-            <span>Sample Entropy Source</span>
+            <span>Sample Entropy</span>
           </button>
         </div>
       </div>
 
-      {/* Real-time D3 Line Chart Visualization Section */}
-      <div className="p-5 rounded-lg bg-slate-900/40 border border-slate-800 space-y-3">
+      {/* Live D3 Chart */}
+      <div className="p-5 rounded-xl bg-slate-900/40 border border-slate-800 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2">
             <LineChart className="h-4 w-4 text-emerald-400" />
-            <h3 className="text-xs font-bold text-white uppercase font-mono tracking-tight">
-              D3 Real-Time Entropy Distribution & NIST p-Value Distribution
+            <h3 className="text-xs font-semibold text-white font-mono">
+              Live Entropy & Monobit p-Value Time Series
             </h3>
           </div>
-          
-          {/* Legend */}
-          <div className="flex items-center gap-4 text-[10px] font-mono">
+
+          <div className="flex items-center gap-4 text-[11px] font-mono">
             <span className="flex items-center gap-1.5 text-emerald-400">
-              <span className="w-2.5 h-0.5 bg-emerald-400 rounded-full" />
-              Shannon Entropy (H)
+              <span className="w-3 h-0.5 bg-emerald-400" /> Shannon H
             </span>
             <span className="flex items-center gap-1.5 text-cyan-400">
-              <span className="w-2.5 h-0.5 bg-cyan-400 rounded-full" />
-              Min-Entropy (H_inf)
+              <span className="w-3 h-0.5 bg-cyan-400" /> Min-Entropy H∞
             </span>
             <span className="flex items-center gap-1.5 text-amber-400">
-              <span className="w-2.5 h-0.5 bg-amber-400 rounded-full" />
-              NIST p-Value
+              <span className="w-3 h-0.5 bg-amber-400" /> Monobit p-value
             </span>
           </div>
         </div>
 
         <div className="w-full bg-slate-950 p-3 rounded-lg border border-slate-800 flex justify-center items-center overflow-x-auto">
-          <svg ref={chartSvgRef} className="w-full h-auto max-w-[680px] select-none" />
+          <svg ref={chartSvgRef} className="w-full h-auto max-w-[720px] select-none" />
         </div>
       </div>
 
-      {/* Physics Hardware Controls & Health Status */}
+      {/* Controls, Live Telemetry & Hex Output */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Column: Quantum Optical Harvester */}
-        <div className="p-5 rounded-lg bg-slate-900/40 border border-slate-800 space-y-4">
+        <div className="p-5 rounded-xl bg-slate-900/40 border border-slate-800 space-y-4">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-200 uppercase font-mono">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-200 font-mono">
               <Sliders className="h-4 w-4 text-emerald-400" />
-              <span>Quantum Source Selection</span>
+              <span>Entropy Source & Conditioning</span>
             </div>
-            <span className="text-[10px] font-mono text-slate-400">HARDWARE LAYER</span>
           </div>
 
           <div className="space-y-3 text-xs font-mono">
             <div>
-              <label className="text-slate-400 block mb-1">Physical Entropy Mechanism:</label>
+              <label className="text-slate-400 block mb-1">Randomness Source</label>
               <select
                 value={sourceType}
                 onChange={(e) => {
-                  setSourceType(e.target.value as any);
-                  const nb = generatePhysicalBits(e.target.value as any, extractor, hardwareTampered);
-                  setBitStream(nb);
+                  const v = e.target.value as typeof sourceType;
+                  setSourceType(v);
+                  triggerSample(v, extractor, hardwareTampered);
                 }}
-                className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-2 text-emerald-300 font-bold focus:border-emerald-500 outline-none"
+                className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-2 text-emerald-300 font-semibold outline-none"
               >
-                <option value="VACUUM_FLUCTUATION">Vacuum Fluctuations (Balanced Homodyne)</option>
-                <option value="PHASE_NOISE">Laser Phase Noise (Mach-Zehnder Interferometer)</option>
-                <option value="PHOTON_ARRIVAL">Photon Arrival Time (SNSPD Detector)</option>
+                <option value="WEB_CRYPTO">Web Crypto CSPRNG (Local Hardware)</option>
+                <option value="SERVER_CSPRNG">Node.js Server CSPRNG (/api/qrng/entropy)</option>
+                <option value="BIASED_OPTICAL">Biased Optical Diode (68% Asymmetry)</option>
               </select>
             </div>
 
             <div>
-              <label className="text-slate-400 block mb-1">Cryptographic Post-Processor Extractor:</label>
+              <label className="text-slate-400 block mb-1">Post-Processing Extractor</label>
               <select
                 value={extractor}
                 onChange={(e) => {
-                  setExtractor(e.target.value as any);
-                  const nb = generatePhysicalBits(sourceType, e.target.value as any, hardwareTampered);
-                  setBitStream(nb);
+                  const v = e.target.value as typeof extractor;
+                  setExtractor(v);
+                  triggerSample(sourceType, v, hardwareTampered);
                 }}
-                className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-2 text-white focus:border-emerald-500 outline-none"
+                className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-2 text-white outline-none"
               >
-                <option value="SHA3_256">SHA3-256 Sponge Construction (NIST SP 800-90B)</option>
+                <option value="SHA256_CONDITIONER">SHA-256 Conditioner (SP 800-90B)</option>
                 <option value="VON_NEUMANN">Von Neumann Pairwise De-biasing</option>
-                <option value="RAW_PHYSICAL">Raw Unprocessed Physical Digits</option>
+                <option value="RAW_PHYSICAL">Raw Unconditioned Bits</option>
               </select>
             </div>
 
-            {/* Hardware Tamper Injection */}
-            <div className={`p-3 rounded-lg border transition-all ${
-              hardwareTampered 
-                ? "bg-rose-950/30 border-rose-500/50" 
-                : "bg-slate-950/60 border-slate-800"
-            }`}>
-              <div className="flex items-center justify-between">
+            <div
+              className={`p-3 rounded-lg border transition-colors ${
+                hardwareTampered ? "bg-rose-950/30 border-rose-500/50" : "bg-slate-950/70 border-slate-800"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
                 <div>
-                  <div className="font-bold text-slate-200">Simulate Hardware Tamper</div>
-                  <div className="text-[10px] text-slate-400">Cavity freezing / Diode saturation</div>
+                  <div className="font-semibold text-slate-200">Inject Stuck-Bit Fault</div>
+                  <div className="text-[11px] text-slate-400">Simulates cavity/diode saturation</div>
                 </div>
                 <button
                   onClick={() => {
                     const next = !hardwareTampered;
                     setHardwareTampered(next);
-                    const nb = generatePhysicalBits(sourceType, extractor, next);
-                    setBitStream(nb);
-                    // Add tamper event point to line chart history
-                    setHistory(prev => {
-                      const nextTick = prev.length > 0 ? prev[prev.length - 1].tick + 1 : 1;
-                      return [...prev, {
-                        tick: nextTick,
-                        shannon: next ? 0.482 : 0.9998,
-                        minEntropy: next ? 0.312 : 0.9892,
-                        pValue: next ? 0.0001 : 0.8500
-                      }].slice(-15);
-                    });
+                    triggerSample(sourceType, extractor, next);
                   }}
-                  className={`px-2.5 py-1 rounded text-[11px] font-bold font-mono transition-all cursor-pointer ${
-                    hardwareTampered ? "bg-rose-600 text-white" : "bg-slate-800 text-slate-400"
+                  className={`px-2.5 py-1 rounded text-[11px] font-semibold cursor-pointer ${
+                    hardwareTampered ? "bg-rose-600 text-white" : "bg-slate-800 text-slate-300"
                   }`}
                 >
-                  {hardwareTampered ? "TAMPERED" : "NOMINAL"}
+                  {hardwareTampered ? "Fault Active" : "Nominal"}
                 </button>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Middle Column: Entropy Density & SP 800-90B Health */}
-        <div className="p-5 rounded-lg bg-slate-900/40 border border-slate-800 flex flex-col justify-between space-y-4">
+        {/* Live Calculated Entropy Metrics */}
+        <div className="p-5 rounded-xl bg-slate-900/40 border border-slate-800 flex flex-col justify-between space-y-4">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-200 uppercase font-mono">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-200 font-mono">
               <Activity className="h-4 w-4 text-emerald-400" />
-              <span>Entropy Telemetry & Health</span>
+              <span>Measured Entropy Telemetry</span>
             </div>
-            <span className="text-[10px] font-mono text-slate-400">NIST SP 800-90B</span>
+            <span className="text-xs font-mono text-slate-400 tabular-nums">{bitStream.length} bits</span>
           </div>
 
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3 font-mono">
-              <div className="p-3 rounded bg-slate-950/80 border border-slate-800">
-                <span className="text-[10px] text-slate-500 block">Shannon Entropy H</span>
-                <span className={`text-base font-bold ${hardwareTampered ? "text-rose-400" : "text-emerald-400"}`}>
-                  {shannonEntropyText}
-                </span>
-                <span className="text-[9px] text-slate-500 block">Ideal: 1.000</span>
-              </div>
-              <div className="p-3 rounded bg-slate-950/80 border border-slate-800">
-                <span className="text-[10px] text-slate-500 block">Min-Entropy H_inf</span>
-                <span className={`text-base font-bold ${hardwareTampered ? "text-rose-400" : "text-emerald-400"}`}>
-                  {minEntropyText}
-                </span>
-                <span className="text-[9px] text-slate-500 block">Threshold: &gt; 0.95</span>
-              </div>
+          <div className="grid grid-cols-2 gap-3 font-mono tabular-nums">
+            <div className="p-3 rounded bg-slate-950 border border-slate-800">
+              <span className="text-[11px] text-slate-400 block">Shannon H</span>
+              <span className={`text-lg font-bold ${entropyMetrics.shannon < 0.95 ? "text-rose-400" : "text-emerald-400"}`}>
+                {entropyMetrics.shannon.toFixed(4)}
+              </span>
+              <span className="text-[10px] text-slate-500 block">bits/bit (ideal 1.0)</span>
             </div>
+            <div className="p-3 rounded bg-slate-950 border border-slate-800">
+              <span className="text-[11px] text-slate-400 block">Min-Entropy H∞</span>
+              <span className={`text-lg font-bold ${entropyMetrics.minEntropy < 0.85 ? "text-rose-400" : "text-cyan-400"}`}>
+                {entropyMetrics.minEntropy.toFixed(4)}
+              </span>
+              <span className="text-[10px] text-slate-500 block">worst-case predictability</span>
+            </div>
+          </div>
 
-            {/* Continuous Online Health Checks */}
-            <div className={`p-3 rounded-lg border text-xs ${
-              allPassed 
-                ? "bg-emerald-950/20 border-emerald-500/30 text-emerald-300"
-                : "bg-rose-950/30 border-rose-500/50 text-rose-300"
-            }`}>
-              <div className="flex items-start gap-2">
-                {allPassed ? (
-                  <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-                ) : (
-                  <AlertOctagon className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
-                )}
-                <div>
-                  <div className="font-bold font-mono uppercase">
-                    {allPassed ? "SP 800-90B Continuous Health: PASSED" : "CRITICAL: HEALTH TEST FAILED"}
-                  </div>
-                  <p className="text-[11px] text-slate-300 mt-0.5">
-                    {allPassed 
-                      ? "Repetition Count Test (RCT) and Adaptive Proportion Test (APT) running continuously. No stuck faults detected."
-                      : "Stuck fault detected! Repeated bit sequence violated cutoff threshold. Entropy generator output isolated."}
-                  </p>
+          <div
+            className={`p-3 rounded-lg border text-xs ${
+              allPassed
+                ? "bg-emerald-950/20 border-emerald-500/30 text-emerald-200"
+                : "bg-rose-950/30 border-rose-500/40 text-rose-200"
+            }`}
+          >
+            <div className="flex items-start gap-2">
+              {allPassed ? (
+                <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+              ) : (
+                <AlertOctagon className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+              )}
+              <div>
+                <div className="font-bold font-mono">
+                  {allPassed ? "ALL 7 NIST TESTS PASSED" : "BIAS / NON-RANDOMNESS DETECTED"}
                 </div>
+                <p className="text-[11px] text-slate-300 mt-0.5">
+                  {allPassed
+                    ? "All SP 800-22 hypothesis tests exceed α = 0.01 significance threshold."
+                    : "One or more statistical tests failed (p < 0.01). Enable SHA-256 or Von Neumann extractor."}
+                </p>
               </div>
             </div>
-          </div>
-
-          <div className="text-[11px] font-mono text-slate-500 flex justify-between">
-            <span>Sample Stream Size: {bitStream.length} bits</span>
-            <span>Sampling Rate: 1.25 Gbps</span>
           </div>
         </div>
 
-        {/* Right Column: Hex Output & Export */}
-        <div className="p-5 rounded-lg bg-slate-900/40 border border-slate-800 flex flex-col justify-between space-y-4">
+        {/* Extracted Hex */}
+        <div className="p-5 rounded-xl bg-slate-900/40 border border-slate-800 flex flex-col justify-between space-y-4">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-200 uppercase font-mono">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-200 font-mono">
               <Binary className="h-4 w-4 text-emerald-400" />
-              <span>Extracted Hex Bytes</span>
+              <span>Extracted Byte Buffer</span>
             </div>
-            <span className="text-[10px] font-mono text-slate-400">{hexOutput.length / 2} Bytes</span>
+            <span className="text-xs font-mono text-slate-400 tabular-nums">{hexOutput.length / 2} Bytes</span>
           </div>
 
-          <div className="bg-slate-950 p-3 rounded-lg border border-slate-800 font-mono text-xs text-emerald-300 break-all select-all max-h-[160px] overflow-y-auto">
+          <div className="bg-slate-950 p-3 rounded-lg border border-slate-800 font-mono text-xs text-emerald-300 break-all select-all max-h-[160px] overflow-y-auto tabular-nums">
             0x{hexOutput}
           </div>
 
           <div className="flex gap-2">
             <button
-              onClick={handleCopyHex}
-              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-mono transition-all border border-slate-700 cursor-pointer"
+              onClick={() => {
+                navigator.clipboard.writeText(`0x${hexOutput}`);
+                setCopiedHex(true);
+                setTimeout(() => setCopiedHex(false), 2000);
+              }}
+              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-mono border border-slate-700 cursor-pointer"
             >
               {copiedHex ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5 text-cyan-400" />}
-              <span>{copiedHex ? "Copied!" : "Copy Hex"}</span>
+              <span>{copiedHex ? "Copied" : "Copy Hex"}</span>
             </button>
             <button
-              onClick={handleDownloadBinary}
-              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded bg-emerald-700 hover:bg-emerald-600 text-slate-950 font-bold text-xs font-mono transition-all cursor-pointer"
+              onClick={() => {
+                const blob = new Blob([bitStream], { type: "text/plain" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `aegis-qrng-${Date.now()}.txt`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-semibold text-xs font-mono cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Download Bits</span>
+              <span>Export Bits</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* NIST SP 800-22 Test Battery Table */}
-      <div className="p-5 rounded-lg bg-slate-900/40 border border-slate-800 space-y-4">
+      {/* NIST SP 800-22 Test Suite Table */}
+      <div className="p-5 rounded-xl bg-slate-900/40 border border-slate-800 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-            <h3 className="text-xs font-bold text-white uppercase font-mono tracking-tight">
-              NIST SP 800-22 Statistical Test Battery Verification
+            <h3 className="text-xs font-semibold text-white font-mono">
+              NIST SP 800-22 Statistical Test Battery (Computed Live on {bitStream.length}-bit Sample)
             </h3>
           </div>
-          <span className="text-[10px] font-mono text-slate-500">
-            Significance Level α = 0.01 (Requires p-value ≥ 0.01 to PASS)
-          </span>
+          <span className="text-xs font-mono text-slate-400">Pass threshold: p ≥ 0.0100</span>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs font-mono">
+          <table className="w-full text-left text-xs font-mono tabular-nums">
             <thead>
-              <tr className="border-b border-slate-800 text-[10px] text-slate-500 uppercase">
+              <tr className="border-b border-slate-800 text-[11px] text-slate-400">
                 <th className="py-2.5 px-3">Test Name</th>
-                <th className="py-2.5 px-3">Test Description</th>
-                <th className="py-2.5 px-3">Test Statistic</th>
-                <th className="py-2.5 px-3">Computed p-value</th>
+                <th className="py-2.5 px-3">Description</th>
+                <th className="py-2.5 px-3 text-right">Statistic</th>
+                <th className="py-2.5 px-3 text-right">p-value</th>
                 <th className="py-2.5 px-3">Status</th>
-                <th className="py-2.5 px-3">Reference Standard</th>
+                <th className="py-2.5 px-3">Reference</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-850">
+            <tbody className="divide-y divide-slate-800/70">
               {testResults.map((test) => (
-                <tr key={test.id} className="hover:bg-slate-900/60 transition-colors">
-                  <td className="py-2.5 px-3 font-bold text-slate-200">{test.name}</td>
-                  <td className="py-2.5 px-3 text-slate-400 max-w-xs">{test.description}</td>
-                  <td className="py-2.5 px-3 text-slate-300">{test.statistic}</td>
-                  <td className="py-2.5 px-3">
-                    <span className={`font-bold ${test.passed ? "text-emerald-400" : "text-rose-400"}`}>
+                <tr key={test.id} className="hover:bg-slate-900/50 transition-colors">
+                  <td className="py-2.5 px-3 font-semibold text-slate-100 font-sans">{test.name}</td>
+                  <td className="py-2.5 px-3 text-slate-400 font-sans max-w-xs">{test.description}</td>
+                  <td className="py-2.5 px-3 text-right text-slate-300">{test.statistic}</td>
+                  <td className="py-2.5 px-3 text-right font-bold">
+                    <span className={test.passed ? "text-emerald-400" : "text-rose-400"}>
                       {test.pValue.toFixed(4)}
                     </span>
                   </td>
                   <td className="py-2.5 px-3">
-                    {test.passed ? (
-                      <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 text-[10px] font-bold">
-                        PASS (α ≥ 0.01)
-                      </span>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded bg-rose-950 text-rose-400 border border-rose-800 text-[10px] font-bold">
-                        FAIL (NON-RANDOM)
-                      </span>
-                    )}
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap ${
+                        test.passed
+                          ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+                          : "bg-rose-500/15 text-rose-400 border border-rose-500/30"
+                      }`}
+                    >
+                      {test.passed ? "PASS" : "FAIL"}
+                    </span>
                   </td>
-                  <td className="py-2.5 px-3 text-slate-500 text-[10px]">{test.referenceStandard}</td>
+                  <td className="py-2.5 px-3 text-slate-500 text-[11px]">{test.referenceStandard}</td>
                 </tr>
               ))}
             </tbody>

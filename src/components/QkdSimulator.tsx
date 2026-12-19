@@ -3,174 +3,264 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useMemo } from "react";
-import { 
-  Radio, 
-  ShieldAlert, 
-  ShieldCheck, 
-  Zap, 
-  Eye, 
-  EyeOff, 
-  RefreshCw, 
-  Sliders, 
-  ArrowRight, 
-  Activity, 
-  CheckCircle2, 
-  XCircle, 
-  Lock, 
-  Copy, 
+import React, { useState, useMemo, useEffect, useRef } from "react";
+import * as d3 from "d3";
+import {
+  Radio,
+  ShieldAlert,
+  ShieldCheck,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  Sliders,
+  Activity,
+  CheckCircle2,
+  XCircle,
+  Lock,
+  Copy,
   Check,
-  Split,
   Binary,
-  Layers,
-  Sparkles,
-  AlertTriangle
 } from "lucide-react";
 import { QkdBasis, QkdState, QkdPulse, QkdSessionStats } from "../types";
-import { motion, AnimatePresence } from "motion/react";
+
+function binaryEntropy(p: number): number {
+  if (p <= 0 || p >= 1) return 0;
+  return -p * Math.log2(p) - (1 - p) * Math.log2(1 - p);
+}
+
+function generatePulses(
+  count: number,
+  eveOn: boolean,
+  distanceKm: number,
+  noisePercent: number,
+  eveRate: number
+): QkdPulse[] {
+  const list: QkdPulse[] = [];
+  const lossDb = distanceKm * 0.2; // 0.2 dB/km SMF-28 fiber
+  const transmissionProb = Math.pow(10, -lossDb / 10);
+
+  for (let i = 0; i < count; i++) {
+    const aliceBit: 0 | 1 = Math.random() > 0.5 ? 1 : 0;
+    const aliceBasis: QkdBasis = Math.random() > 0.5 ? "+" : "×";
+    const aliceState: QkdState =
+      aliceBasis === "+" ? (aliceBit === 0 ? "|0⟩" : "|1⟩") : aliceBit === 0 ? "|+⟩" : "|-⟩";
+
+    let transmittedBit = aliceBit;
+    let transmittedBasis = aliceBasis;
+    let eveIntercepted = false;
+    let eveBasis: QkdBasis | undefined;
+    let eveBit: 0 | 1 | undefined;
+
+    if (eveOn && Math.random() * 100 < eveRate) {
+      eveIntercepted = true;
+      eveBasis = Math.random() > 0.5 ? "+" : "×";
+      eveBit = eveBasis === aliceBasis ? aliceBit : Math.random() > 0.5 ? 1 : 0;
+      transmittedBit = eveBit;
+      transmittedBasis = eveBasis;
+    }
+
+    const bobBasis: QkdBasis = Math.random() > 0.5 ? "+" : "×";
+    const photonArrived = Math.random() < transmissionProb;
+    const darkCountTriggered = !photonArrived && Math.random() * 100 < noisePercent;
+    const photonLost = !photonArrived && !darkCountTriggered;
+
+    let bobMeasurement: 0 | 1;
+    if (darkCountTriggered) {
+      bobMeasurement = Math.random() > 0.5 ? 1 : 0;
+    } else if (bobBasis === transmittedBasis) {
+      bobMeasurement = transmittedBit;
+    } else {
+      bobMeasurement = Math.random() > 0.5 ? 1 : 0;
+    }
+
+    // Channel thermal depolarization on arrived photons
+    if (photonArrived && Math.random() * 100 < noisePercent * 0.5) {
+      bobMeasurement = bobMeasurement === 0 ? 1 : 0;
+    }
+
+    const basisMatch = !photonLost && aliceBasis === bobBasis;
+    const isError = basisMatch && aliceBit !== bobMeasurement;
+    const retainedInKey = basisMatch && !isError;
+
+    list.push({
+      index: i + 1,
+      aliceBit,
+      aliceBasis,
+      aliceState,
+      eveIntercepted,
+      eveBasis,
+      eveBit,
+      bobBasis,
+      bobMeasurement,
+      photonLost,
+      basisMatch,
+      isError,
+      retainedInKey,
+    });
+  }
+
+  return list;
+}
 
 export default function QkdSimulator() {
   const [eveEnabled, setEveEnabled] = useState<boolean>(false);
-  const [fiberDistanceKm, setFiberDistanceKm] = useState<number>(25); // 5 to 100 km
-  const [pulseCount, setPulseCount] = useState<number>(32); // 16, 32, 64, 128
-  const [channelNoiseRate, setChannelNoiseRate] = useState<number>(1.5); // % intrinsic dark count noise
-  const [eveInterceptRate, setEveInterceptRate] = useState<number>(100); // % of photons Eve intercepts if enabled
+  const [fiberDistanceKm, setFiberDistanceKm] = useState<number>(25);
+  const [pulseCount, setPulseCount] = useState<number>(64);
+  const [channelNoiseRate, setChannelNoiseRate] = useState<number>(1.5);
+  const [eveInterceptRate, setEveInterceptRate] = useState<number>(100);
   const [isSimulating, setIsSimulating] = useState<boolean>(false);
   const [copiedKey, setCopiedKey] = useState<boolean>(false);
-  const [activeViewMode, setActiveViewMode] = useState<"stream" | "steps" | "telemetry">("stream");
+  const [activeViewMode, setActiveViewMode] = useState<"stream" | "telemetry" | "steps">("stream");
 
-  // State of simulated pulses
-  const [pulses, setPulses] = useState<QkdPulse[]>(() => generatePulses(32, false, 25, 1.5, 100));
+  const curveSvgRef = useRef<SVGSVGElement | null>(null);
+  const [pulses, setPulses] = useState<QkdPulse[]>(() => generatePulses(64, false, 25, 1.5, 100));
 
-  function generatePulses(
-    count: number, 
-    eveOn: boolean, 
-    distanceKm: number, 
-    noise: number, 
-    eveRate: number
-  ): QkdPulse[] {
-    const list: QkdPulse[] = [];
-    const lossDb = distanceKm * 0.2; // 0.2 dB/km standard SMF-28
-    const transmissionProb = Math.max(0.3, Math.pow(10, -lossDb / 10));
-
-    for (let i = 0; i < count; i++) {
-      const aliceBit: 0 | 1 = Math.random() > 0.5 ? 1 : 0;
-      const aliceBasis: QkdBasis = Math.random() > 0.5 ? "+" : "×";
-      
-      let aliceState: QkdState;
-      if (aliceBasis === "+") {
-        aliceState = aliceBit === 0 ? "|0⟩" : "|1⟩";
-      } else {
-        aliceState = aliceBit === 0 ? "|+⟩" : "|-⟩";
-      }
-
-      let transmittedBit = aliceBit;
-      let transmittedBasis = aliceBasis;
-      let eveIntercepted = false;
-      let eveBasis: QkdBasis | undefined = undefined;
-      let eveBit: 0 | 1 | undefined = undefined;
-
-      // Eve Eavesdropping Intercept-and-Resend simulation
-      if (eveOn && (Math.random() * 100 < eveRate)) {
-        eveIntercepted = true;
-        eveBasis = Math.random() > 0.5 ? "+" : "×";
-        if (eveBasis === aliceBasis) {
-          eveBit = aliceBit;
-        } else {
-          // Quantum superposition collapse: 50% chance of 0 or 1
-          eveBit = Math.random() > 0.5 ? 1 : 0;
-        }
-        // Eve resends to Bob in her measurement basis
-        transmittedBit = eveBit;
-        transmittedBasis = eveBasis;
-      }
-
-      // Bob chooses random measurement basis
-      const bobBasis: QkdBasis = Math.random() > 0.5 ? "+" : "×";
-      let bobMeasurement: 0 | 1;
-
-      if (bobBasis === transmittedBasis) {
-        bobMeasurement = transmittedBit;
-      } else {
-        // Different basis causes quantum superposition collapse: 50/50
-        bobMeasurement = Math.random() > 0.5 ? 1 : 0;
-      }
-
-      // Add small channel dark count / thermal depolarization noise
-      if (Math.random() * 100 < noise) {
-        bobMeasurement = bobMeasurement === 0 ? 1 : 0;
-      }
-
-      const basisMatch = aliceBasis === bobBasis;
-      const isError = basisMatch && aliceBit !== bobMeasurement;
-      const retainedInKey = basisMatch && !isError;
-
-      list.push({
-        index: i + 1,
-        aliceBit,
-        aliceBasis,
-        aliceState,
-        eveIntercepted,
-        eveBasis,
-        eveBit,
-        bobBasis,
-        bobMeasurement,
-        basisMatch,
-        isError,
-        retainedInKey
-      });
-    }
-
-    return list;
-  }
-
-  // Derive stats
   const stats: QkdSessionStats = useMemo(() => {
-    const matchingPulses = pulses.filter(p => p.basisMatch);
-    const errorPulses = matchingPulses.filter(p => p.isError);
-    const retainedPulses = matchingPulses.filter(p => !p.isError);
+    const detectedPulses = pulses.filter((p) => !p.photonLost);
+    const matchingPulses = detectedPulses.filter((p) => p.basisMatch);
+    const errorPulses = matchingPulses.filter((p) => p.isError);
+    const retainedPulses = matchingPulses.filter((p) => !p.isError);
 
-    const matchingBasesRate = pulses.length > 0 ? (matchingPulses.length / pulses.length) * 100 : 0;
-    const qberPercent = matchingPulses.length > 0 ? (errorPulses.length / matchingPulses.length) * 100 : 0;
-    
-    // Theoretical Shor-Preskill QBER threshold is 11.0%
+    const matchingBasesRate =
+      detectedPulses.length > 0 ? (matchingPulses.length / detectedPulses.length) * 100 : 0;
+    const qberPercent =
+      matchingPulses.length > 0 ? (errorPulses.length / matchingPulses.length) * 100 : 0;
+
+    // Pure statistical detection via Shor-Preskill 11.0% threshold
     const errorThresholdExceeded = qberPercent > 11.0;
-    const eavesdroppingDetected = errorThresholdExceeded || (eveEnabled && qberPercent > 10.0);
+    const eavesdroppingDetected = errorThresholdExceeded;
 
-    // Final key string generated from sifted & error-corrected bits
-    const keyBits = retainedPulses.map(p => p.aliceBit).join("");
-    // Format into hex bytes
+    const q = Math.min(0.5, qberPercent / 100);
+    const secretKeyRate = Math.max(0, 1 - 2 * binaryEntropy(q));
+
+    const keyBits = retainedPulses.map((p) => p.aliceBit).join("");
     let hexKey = "";
-    for (let i = 0; i < keyBits.length; i += 4) {
-      const nibble = keyBits.substring(i, i + 4);
-      if (nibble.length === 4) {
-        hexKey += parseInt(nibble, 2).toString(16).toUpperCase();
-      }
+    for (let i = 0; i + 4 <= keyBits.length; i += 4) {
+      hexKey += parseInt(keyBits.substring(i, i + 4), 2).toString(16).toUpperCase();
     }
 
     return {
       pulsesSent: pulses.length,
+      pulsesDetected: detectedPulses.length,
       siftedBits: matchingPulses.length,
       matchingBasesRate: parseFloat(matchingBasesRate.toFixed(1)),
       qberPercent: parseFloat(qberPercent.toFixed(2)),
+      secretKeyRate: parseFloat((secretKeyRate * 100).toFixed(1)),
       errorThresholdExceeded,
       eavesdroppingDetected,
-      finalSecretKey: hexKey || "A4F89D20",
-      channelLossDb: parseFloat((fiberDistanceKm * 0.2).toFixed(1))
+      finalSecretKey: hexKey || "0000",
+      channelLossDb: parseFloat((fiberDistanceKm * 0.2).toFixed(1)),
     };
-  }, [pulses, eveEnabled, fiberDistanceKm]);
+  }, [pulses, fiberDistanceKm]);
+
+  // D3 QBER & Secret Key Rate vs Fiber Distance Curve
+  useEffect(() => {
+    if (activeViewMode !== "telemetry" || !curveSvgRef.current) return;
+    const svg = d3.select(curveSvgRef.current);
+    svg.selectAll("*").remove();
+
+    const width = 700;
+    const height = 240;
+    const margin = { top: 24, right: 32, bottom: 32, left: 48 };
+    const innerW = width - margin.left - margin.right;
+    const innerH = height - margin.top - margin.bottom;
+
+    const g = svg
+      .attr("viewBox", `0 0 ${width} ${height}`)
+      .append("g")
+      .attr("transform", `translate(${margin.left},${margin.top})`);
+
+    const distances = d3.range(5, 125, 5);
+    const curveData = distances.map((d) => {
+      const trans = Math.pow(10, -(d * 0.2) / 10);
+      const darkErr = ((1 - trans) * (channelNoiseRate / 100) * 0.5) / Math.max(0.01, trans + (1 - trans) * (channelNoiseRate / 100));
+      const eveErr = eveEnabled ? 0.25 * (eveInterceptRate / 100) * trans : 0;
+      const totalQber = Math.min(50, (darkErr + eveErr + (channelNoiseRate / 100) * 0.25) * 100);
+      const rate = Math.max(0, (1 - 2 * binaryEntropy(Math.min(0.5, totalQber / 100))) * trans * 100);
+      return { d, qber: totalQber, rate };
+    });
+
+    const xScale = d3.scaleLinear().domain([5, 120]).range([0, innerW]);
+    const yScale = d3.scaleLinear().domain([0, 100]).range([innerH, 0]);
+
+    g.append("g")
+      .call(d3.axisLeft(yScale).ticks(5).tickSize(-innerW).tickFormat(() => ""))
+      .selectAll("line")
+      .attr("stroke", "#1e293b")
+      .attr("stroke-dasharray", "2,2");
+
+    // 11% Shor-Preskill limit
+    g.append("line")
+      .attr("x1", 0)
+      .attr("x2", innerW)
+      .attr("y1", yScale(11))
+      .attr("y2", yScale(11))
+      .attr("stroke", "#f43f5e")
+      .attr("stroke-width", 1.5)
+      .attr("stroke-dasharray", "4,3");
+
+    g.append("text")
+      .attr("x", innerW - 4)
+      .attr("y", yScale(11) - 5)
+      .attr("text-anchor", "end")
+      .attr("fill", "#fb7185")
+      .style("font-size", "9px")
+      .style("font-family", "JetBrains Mono, monospace")
+      .text("Shor-Preskill Limit (11.0% QBER)");
+
+    // Current fiber distance marker
+    g.append("line")
+      .attr("x1", xScale(fiberDistanceKm))
+      .attr("x2", xScale(fiberDistanceKm))
+      .attr("y1", 0)
+      .attr("y2", innerH)
+      .attr("stroke", "#22d3ee")
+      .attr("stroke-width", 1.5);
+
+    const qberLine = d3
+      .line<(typeof curveData)[number]>()
+      .x((p) => xScale(p.d))
+      .y((p) => yScale(p.qber))
+      .curve(d3.curveMonotoneX);
+
+    const rateLine = d3
+      .line<(typeof curveData)[number]>()
+      .x((p) => xScale(p.d))
+      .y((p) => yScale(p.rate))
+      .curve(d3.curveMonotoneX);
+
+    g.append("path").datum(curveData).attr("fill", "none").attr("stroke", "#f59e0b").attr("stroke-width", 2.2).attr("d", qberLine);
+    g.append("path").datum(curveData).attr("fill", "none").attr("stroke", "#10b981").attr("stroke-width", 2.2).attr("d", rateLine);
+
+    g.append("g")
+      .attr("transform", `translate(0,${innerH})`)
+      .call(d3.axisBottom(xScale).ticks(6).tickFormat((d) => `${d} km`))
+      .selectAll("text")
+      .style("fill", "#94a3b8")
+      .style("font-size", "9px")
+      .style("font-family", "JetBrains Mono, monospace");
+
+    g.append("g")
+      .call(d3.axisLeft(yScale).ticks(5).tickFormat((d) => `${d}%`))
+      .selectAll("text")
+      .style("fill", "#94a3b8")
+      .style("font-size", "9px")
+      .style("font-family", "JetBrains Mono, monospace");
+
+    g.selectAll(".domain").attr("stroke", "#334155");
+    g.selectAll(".tick line").attr("stroke", "#334155");
+  }, [activeViewMode, fiberDistanceKm, channelNoiseRate, eveEnabled, eveInterceptRate]);
 
   const handleRunSimulation = () => {
     setIsSimulating(true);
     setTimeout(() => {
-      const newPulses = generatePulses(pulseCount, eveEnabled, fiberDistanceKm, channelNoiseRate, eveInterceptRate);
-      setPulses(newPulses);
+      setPulses(generatePulses(pulseCount, eveEnabled, fiberDistanceKm, channelNoiseRate, eveInterceptRate));
       setIsSimulating(false);
-    }, 300);
+    }, 220);
   };
 
   const handleCopyKey = () => {
-    if (!stats.finalSecretKey) return;
+    if (!stats.finalSecretKey || stats.eavesdroppingDetected) return;
     navigator.clipboard.writeText(`QKD_SEED_${stats.finalSecretKey}`);
     setCopiedKey(true);
     setTimeout(() => setCopiedKey(false), 2000);
@@ -178,85 +268,71 @@ export default function QkdSimulator() {
 
   return (
     <div className="space-y-6" id="qkd-simulator-module">
-      {/* Top Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 rounded-lg bg-slate-900/60 border border-slate-800">
-        <div className="flex items-start gap-3.5">
-          <div className="p-2.5 rounded-lg bg-cyan-950/80 border border-cyan-500/30 text-cyan-400 shrink-0">
-            <Radio className="h-6 w-6 animate-pulse" />
+      {/* Header */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 rounded-xl bg-slate-900/50 border border-slate-800">
+        <div className="flex items-start gap-3">
+          <div className="p-2 rounded-lg bg-cyan-950/70 border border-cyan-500/30 text-cyan-400 shrink-0">
+            <Radio className="h-5 w-5" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-white uppercase tracking-tight font-display">
-                Quantum Key Distribution (QKD) Simulator
-              </h2>
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-950/80 text-cyan-400 border border-cyan-800/80">
-                BB84 / E91 PROTOCOL
-              </span>
-            </div>
-            <p className="text-xs text-slate-400 mt-1 max-w-2xl font-sans">
-              Simulates single-photon polarization transmission between Alice and Bob. Inspects quantum superposition collapse, basis sifting, and real-time eavesdropping detection via Quantum Bit Error Rate (QBER) telemetry.
+            <h2 className="text-base font-bold text-white tracking-tight font-display">
+              Quantum Key Distribution (BB84) Optical Simulator
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5 max-w-2xl">
+              Models SMF-28 fiber attenuation (0.2 dB/km), detector dark counts, intercept-and-resend attacks, and Shor-Preskill privacy amplification.
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleRunSimulation}
-            disabled={isSimulating}
-            className="flex items-center gap-2 px-4 py-2 rounded bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-bold text-xs transition-all shadow-[0_0_15px_rgba(8,145,178,0.3)] disabled:opacity-50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isSimulating ? "animate-spin" : ""}`} />
-            <span>Generate Quantum Pulses</span>
-          </button>
-        </div>
+        <button
+          onClick={handleRunSimulation}
+          disabled={isSimulating}
+          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-slate-950 font-semibold text-xs font-mono whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${isSimulating ? "animate-spin" : ""}`} />
+          <span>Transmit Photon Batch</span>
+        </button>
       </div>
 
-      {/* Control Station & Telemetry Cards */}
+      {/* 3-Column Control & Telemetry */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Column: Interactive Parameters */}
-        <div className="p-5 rounded-lg bg-slate-900/40 border border-slate-800 space-y-5">
+        {/* Channel Controls */}
+        <div className="p-5 rounded-xl bg-slate-900/40 border border-slate-800 space-y-5">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-200 uppercase font-mono">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-200 font-mono">
               <Sliders className="h-4 w-4 text-cyan-400" />
-              <span>Optical Channel Controls</span>
+              <span>Optical Channel Parameters</span>
             </div>
-            <span className="text-[10px] font-mono text-slate-400">ITU-T G.652 SMF</span>
+            <span className="text-xs font-mono text-slate-400 tabular-nums">{stats.channelLossDb} dB loss</span>
           </div>
 
-          {/* Eve Intercept Toggle */}
-          <div className={`p-3.5 rounded-lg border transition-all ${
-            eveEnabled 
-              ? "bg-rose-950/20 border-rose-500/50 shadow-[0_0_15px_rgba(244,63,94,0.15)]" 
-              : "bg-slate-950/40 border-slate-800"
-          }`}>
-            <div className="flex items-center justify-between">
+          <div
+            className={`p-3.5 rounded-lg border transition-colors ${
+              eveEnabled ? "bg-rose-950/20 border-rose-500/40" : "bg-slate-950/60 border-slate-800"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                {eveEnabled ? (
-                  <Eye className="h-4 w-4 text-rose-400 animate-pulse" />
-                ) : (
-                  <EyeOff className="h-4 w-4 text-slate-500" />
-                )}
+                {eveEnabled ? <Eye className="h-4 w-4 text-rose-400" /> : <EyeOff className="h-4 w-4 text-slate-500" />}
                 <div>
-                  <div className="text-xs font-bold text-white">Eve Eavesdropper</div>
-                  <div className="text-[10px] text-slate-400">Intercept-and-Resend attack</div>
+                  <div className="text-xs font-semibold text-white">Eve Intercept-Resend</div>
+                  <div className="text-[11px] text-slate-400">Measures photons mid-fiber</div>
                 </div>
               </div>
               <button
                 onClick={() => setEveEnabled(!eveEnabled)}
-                className={`px-3 py-1 rounded text-xs font-mono font-bold transition-all ${
-                  eveEnabled 
-                    ? "bg-rose-600 text-white shadow-sm" 
-                    : "bg-slate-800 text-slate-400 hover:text-white"
+                className={`px-3 py-1 rounded text-xs font-mono font-semibold cursor-pointer ${
+                  eveEnabled ? "bg-rose-600 text-white" : "bg-slate-800 text-slate-300"
                 }`}
               >
-                {eveEnabled ? "ACTIVE (PROBING)" : "BYPASS (OFF)"}
+                {eveEnabled ? "Active" : "Off"}
               </button>
             </div>
 
             {eveEnabled && (
               <div className="mt-3 pt-3 border-t border-rose-900/40">
-                <div className="flex justify-between text-[11px] font-mono text-rose-300 mb-1">
-                  <span>Interception Rate:</span>
+                <div className="flex justify-between text-[11px] font-mono text-rose-300 mb-1 tabular-nums">
+                  <span>Interception Duty Cycle</span>
                   <span>{eveInterceptRate}%</span>
                 </div>
                 <input
@@ -266,16 +342,15 @@ export default function QkdSimulator() {
                   step="10"
                   value={eveInterceptRate}
                   onChange={(e) => setEveInterceptRate(Number(e.target.value))}
-                  className="w-full accent-rose-500 h-1 bg-slate-800 rounded"
+                  className="w-full accent-rose-500 h-1.5 bg-slate-800 rounded cursor-pointer"
                 />
               </div>
             )}
           </div>
 
-          {/* Fiber Distance Slider */}
           <div className="space-y-1.5">
-            <div className="flex justify-between text-xs font-mono">
-              <span className="text-slate-400">Fiber Distance:</span>
+            <div className="flex justify-between text-xs font-mono tabular-nums">
+              <span className="text-slate-400">Fiber Distance (SMF-28)</span>
               <span className="text-cyan-400 font-bold">{fiberDistanceKm} km</span>
             </div>
             <input
@@ -287,28 +362,22 @@ export default function QkdSimulator() {
               onChange={(e) => setFiberDistanceKm(Number(e.target.value))}
               className="w-full accent-cyan-400 h-1.5 bg-slate-800 rounded cursor-pointer"
             />
-            <div className="flex justify-between text-[10px] text-slate-500 font-mono">
-              <span>5 km (Metropolitan)</span>
-              <span>Attenuation: {stats.channelLossDb} dB</span>
-              <span>120 km (Long-haul)</span>
-            </div>
           </div>
 
-          {/* Pulse Batch Size */}
           <div className="space-y-1.5">
-            <div className="flex justify-between text-xs font-mono">
-              <span className="text-slate-400">Pulse Batch Size:</span>
-              <span className="text-slate-200 font-bold">{pulseCount} Photons</span>
+            <div className="flex justify-between text-xs font-mono tabular-nums">
+              <span className="text-slate-400">Pulse Batch Size</span>
+              <span className="text-slate-200 font-bold">{pulseCount} photons</span>
             </div>
             <div className="grid grid-cols-4 gap-2">
               {[16, 32, 64, 128].map((cnt) => (
                 <button
                   key={cnt}
                   onClick={() => setPulseCount(cnt)}
-                  className={`py-1.5 rounded text-xs font-mono transition-all ${
+                  className={`py-1.5 rounded text-xs font-mono cursor-pointer ${
                     pulseCount === cnt
-                      ? "bg-cyan-950 text-cyan-300 border border-cyan-500/50 font-bold"
-                      : "bg-slate-900/60 text-slate-400 border border-slate-800 hover:text-white"
+                      ? "bg-cyan-600 text-slate-950 font-semibold"
+                      : "bg-slate-950 text-slate-400 border border-slate-800 hover:text-white"
                   }`}
                 >
                   {cnt}
@@ -317,11 +386,10 @@ export default function QkdSimulator() {
             </div>
           </div>
 
-          {/* Intrinsic Detector Dark Counts Noise */}
           <div className="space-y-1.5">
-            <div className="flex justify-between text-xs font-mono">
-              <span className="text-slate-400">Detector Dark Counts Noise:</span>
-              <span className="text-slate-300 font-bold">{channelNoiseRate}%</span>
+            <div className="flex justify-between text-xs font-mono tabular-nums">
+              <span className="text-slate-400">Dark Count Noise</span>
+              <span className="text-slate-200 font-bold">{channelNoiseRate}%</span>
             </div>
             <input
               type="range"
@@ -330,53 +398,43 @@ export default function QkdSimulator() {
               step="0.5"
               value={channelNoiseRate}
               onChange={(e) => setChannelNoiseRate(Number(e.target.value))}
-              className="w-full accent-cyan-400 h-1 bg-slate-800 rounded cursor-pointer"
+              className="w-full accent-cyan-400 h-1.5 bg-slate-800 rounded cursor-pointer"
             />
-            <p className="text-[10px] text-slate-500">
-              APD / SNSPD (Superconducting Nanowire) thermal noise floor.
-            </p>
           </div>
         </div>
 
-        {/* Middle Column: QBER & Security Status */}
-        <div className="p-5 rounded-lg bg-slate-900/40 border border-slate-800 flex flex-col justify-between space-y-4">
+        {/* QBER Telemetry */}
+        <div className="p-5 rounded-xl bg-slate-900/40 border border-slate-800 flex flex-col justify-between space-y-4">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-200 uppercase font-mono">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-200 font-mono">
               <Activity className="h-4 w-4 text-cyan-400" />
-              <span>QBER Threshold Telemetry</span>
+              <span>QBER Telemetry</span>
             </div>
-            <span className="text-[10px] font-mono text-slate-400">Shor-Preskill Bound</span>
+            <span className="text-xs font-mono text-slate-400">Threshold &lt; 11.0%</span>
           </div>
 
-          {/* QBER Gauge */}
           <div className="text-center py-2">
-            <div className="relative inline-flex items-center justify-center">
-              <div className={`text-4xl font-extrabold font-mono tracking-tight ${
-                stats.qberPercent > 11.0 
-                  ? "text-rose-400 animate-pulse" 
-                  : stats.qberPercent > 6.0 
-                  ? "text-amber-400" 
+            <div
+              className={`text-4xl font-bold font-mono tabular-nums ${
+                stats.qberPercent > 11.0
+                  ? "text-rose-400"
+                  : stats.qberPercent > 6.0
+                  ? "text-amber-400"
                   : "text-emerald-400"
-              }`}>
-                {stats.qberPercent}%
-              </div>
+              }`}
+            >
+              {stats.qberPercent.toFixed(2)}%
             </div>
-            <p className="text-[11px] text-slate-400 font-mono mt-1">
-              Quantum Bit Error Rate (QBER)
-            </p>
-            <div className="flex items-center justify-center gap-2 text-[10px] font-mono text-slate-500 mt-1">
-              <span>Safe Bound: &lt; 11.0%</span>
-              <span>•</span>
-              <span>Theoretical Max: 50.0%</span>
-            </div>
+            <p className="text-xs text-slate-400 font-mono mt-1">Quantum Bit Error Rate</p>
           </div>
 
-          {/* Security Banner Alert */}
-          <div className={`p-4 rounded-lg border text-xs ${
-            stats.eavesdroppingDetected 
-              ? "bg-rose-950/30 border-rose-500/50 text-rose-300"
-              : "bg-emerald-950/20 border-emerald-500/30 text-emerald-300"
-          }`}>
+          <div
+            className={`p-4 rounded-lg border text-xs ${
+              stats.eavesdroppingDetected
+                ? "bg-rose-950/30 border-rose-500/40 text-rose-200"
+                : "bg-emerald-950/20 border-emerald-500/30 text-emerald-200"
+            }`}
+          >
             <div className="flex items-start gap-2.5">
               {stats.eavesdroppingDetected ? (
                 <ShieldAlert className="h-5 w-5 text-rose-400 shrink-0 mt-0.5" />
@@ -384,231 +442,222 @@ export default function QkdSimulator() {
                 <ShieldCheck className="h-5 w-5 text-emerald-400 shrink-0 mt-0.5" />
               )}
               <div>
-                <div className="font-bold uppercase tracking-wider font-mono text-sm">
-                  {stats.eavesdroppingDetected 
-                    ? "ALERT: Eavesdropper Detected" 
-                    : "CHANNEL SECURE: Quantum Verified"}
+                <div className="font-bold font-mono">
+                  {stats.eavesdroppingDetected ? "ABORTED: QBER EXCEEDS 11.0%" : "VERIFIED: CHANNEL SECURE"}
                 </div>
                 <p className="text-[11px] mt-1 text-slate-300 leading-relaxed">
-                  {stats.eavesdroppingDetected 
-                    ? `QBER exceeds the 11.0% Shor-Preskill limit. Quantum no-cloning theorem states measurement disturbed photon wavefunctions. Key generation aborted!`
-                    : `QBER is within tolerable limits (${stats.qberPercent}%). Channel integrity verified by quantum mechanics. Privacy amplification validated.`}
+                  {stats.eavesdroppingDetected
+                    ? "Excess disturbance indicates eavesdropping or severe fiber attenuation loss. Session key purged."
+                    : `Asymptotic secret key fraction: ${stats.secretKeyRate}% after Cascade & Toeplitz privacy amplification.`}
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Metric Bar Row */}
-          <div className="grid grid-cols-2 gap-3 text-xs font-mono">
-            <div className="p-2.5 rounded bg-slate-950/60 border border-slate-800">
-              <span className="text-[10px] text-slate-500 block">Sifted Match Rate</span>
-              <span className="text-slate-200 font-bold text-sm">{stats.matchingBasesRate}%</span>
-              <span className="text-[9px] text-slate-500 block">Expected: ~50%</span>
+          <div className="grid grid-cols-2 gap-3 text-xs font-mono tabular-nums">
+            <div className="p-2.5 rounded bg-slate-950/70 border border-slate-800">
+              <span className="text-[10px] text-slate-500 block">Photons Detected</span>
+              <span className="text-slate-100 font-bold">
+                {stats.pulsesDetected}/{stats.pulsesSent}
+              </span>
             </div>
-            <div className="p-2.5 rounded bg-slate-950/60 border border-slate-800">
-              <span className="text-[10px] text-slate-500 block">Sifted Key Length</span>
-              <span className="text-slate-200 font-bold text-sm">{stats.siftedBits} bits</span>
-              <span className="text-[9px] text-slate-500 block">From {stats.pulsesSent} pulses</span>
+            <div className="p-2.5 rounded bg-slate-950/70 border border-slate-800">
+              <span className="text-[10px] text-slate-500 block">Sifted Bits</span>
+              <span className="text-slate-100 font-bold">
+                {stats.siftedBits} ({stats.matchingBasesRate}%)
+              </span>
             </div>
           </div>
         </div>
 
-        {/* Right Column: Shared Quantum Key Output */}
-        <div className="p-5 rounded-lg bg-slate-900/40 border border-slate-800 flex flex-col justify-between space-y-4">
+        {/* Shared Key Output */}
+        <div className="p-5 rounded-xl bg-slate-900/40 border border-slate-800 flex flex-col justify-between space-y-4">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-200 uppercase font-mono">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-200 font-mono">
               <Lock className="h-4 w-4 text-cyan-400" />
-              <span>Extracted Shared Key</span>
+              <span>Distilled Symmetric Key</span>
             </div>
-            <span className="text-[10px] font-mono text-slate-400">Privacy Amplified</span>
+            <span className="text-xs font-mono text-slate-400 tabular-nums">
+              {stats.eavesdroppingDetected ? 0 : stats.finalSecretKey.length * 4} bits
+            </span>
           </div>
 
-          <div className="space-y-3">
-            <div className="p-3 rounded-lg bg-slate-950/80 border border-slate-800">
-              <div className="text-[10px] text-slate-500 font-mono mb-1 flex items-center justify-between">
-                <span>RECONCILED SYMMETRIC SEED:</span>
-                <span className="text-cyan-400">{stats.finalSecretKey.length * 4} bits</span>
-              </div>
-              <div className="font-mono text-xs text-cyan-300 break-all select-all py-1 bg-slate-900/60 px-2 rounded border border-slate-800">
-                {stats.eavesdroppingDetected ? (
-                  <span className="text-rose-400">[PURGED: KEY COMPROMISED BY EAVESDROPPING]</span>
-                ) : (
-                  `0x${stats.finalSecretKey || "E2B7A8C901FA"}`
-                )}
-              </div>
+          <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-2">
+            <div className="text-[11px] text-slate-400 font-mono">Privacy-Amplified OTP Seed</div>
+            <div className="font-mono text-xs text-cyan-300 break-all select-all p-2 bg-slate-900/60 rounded border border-slate-800">
+              {stats.eavesdroppingDetected ? (
+                <span className="text-rose-400">PURGED (QBER threshold violated)</span>
+              ) : (
+                `0x${stats.finalSecretKey}`
+              )}
             </div>
+          </div>
 
-            <div className="text-[11px] text-slate-400 space-y-1.5 font-sans">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400" />
-                <span>Basis sifting matched 50% rectilinear & diagonal states.</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400" />
-                <span>Cascade error reconciliation parity correction executed.</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400" />
-                <span>Toeplitz matrix universal hashing compressed Eve's information to &lt; 2⁻¹²⁸.</span>
-              </div>
+          <div className="text-xs text-slate-400 space-y-1.5">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+              <span>Basis sifting retains compatible + and × frames</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+              <span>Cascade parity reconciliation removes bit flips</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+              <span>Universal hashing bounds Eve mutual information</span>
             </div>
           </div>
 
           <button
             onClick={handleCopyKey}
             disabled={stats.eavesdroppingDetected}
-            className="w-full flex items-center justify-center gap-2 py-2.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono text-xs transition-all disabled:opacity-40 disabled:cursor-not-allowed border border-slate-700"
+            className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-mono text-xs border border-slate-700 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
           >
             {copiedKey ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4 text-cyan-400" />}
-            <span>{copiedKey ? "Copied QKD Seed!" : "Copy Symmetric OTP Key"}</span>
+            <span>{copiedKey ? "Copied QKD Seed" : "Copy Distilled Key"}</span>
           </button>
         </div>
       </div>
 
-      {/* Interactive Photon Bitstream Visualizer */}
-      <div className="p-5 rounded-lg bg-slate-900/40 border border-slate-800 space-y-4">
+      {/* Bottom Tabbed Panel: Photon Log / D3 Distance Curve / Pipeline */}
+      <div className="p-5 rounded-xl bg-slate-900/40 border border-slate-800 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2">
             <Binary className="h-4 w-4 text-cyan-400" />
-            <h3 className="text-xs font-bold text-white uppercase font-mono tracking-tight">
-              Single-Photon Transmission Log (Alice → Fiber Channel → Bob)
+            <h3 className="text-xs font-semibold text-white font-mono">
+              BB84 Protocol Telemetry & Photon Log
             </h3>
           </div>
 
-          {/* Basis Legend */}
-          <div className="flex items-center gap-4 text-[10px] font-mono text-slate-400">
-            <span className="flex items-center gap-1">
-              <span className="px-1.5 py-0.5 rounded bg-blue-950 text-blue-400 border border-blue-800/80 font-bold">+</span> Rectilinear (0°, 90°)
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="px-1.5 py-0.5 rounded bg-purple-950 text-purple-400 border border-purple-800/80 font-bold">×</span> Diagonal (+45°, -45°)
-            </span>
+          <div className="flex items-center gap-1 p-1 bg-slate-950 rounded-lg border border-slate-800 text-xs font-mono">
+            {(
+              [
+                { id: "stream", label: "Photon Stream" },
+                { id: "telemetry", label: "D3 Distance Curve" },
+                { id: "steps", label: "Protocol Stages" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveViewMode(tab.id)}
+                className={`px-3 py-1 rounded whitespace-nowrap cursor-pointer ${
+                  activeViewMode === tab.id ? "bg-slate-800 text-white font-semibold" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* Pulse Grid / Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs font-mono">
-            <thead>
-              <tr className="border-b border-slate-800 text-[10px] text-slate-500 uppercase">
-                <th className="py-2 px-2.5">#</th>
-                <th className="py-2 px-2.5">Alice Bit</th>
-                <th className="py-2 px-2.5">Alice Basis</th>
-                <th className="py-2 px-2.5">Alice State</th>
-                {eveEnabled && <th className="py-2 px-2.5 text-rose-400">Eve Intercept</th>}
-                <th className="py-2 px-2.5">Bob Basis</th>
-                <th className="py-2 px-2.5">Bob Meas.</th>
-                <th className="py-2 px-2.5">Basis Match?</th>
-                <th className="py-2 px-2.5">Result</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-850">
-              {pulses.slice(0, 16).map((pulse) => (
-                <tr 
-                  key={pulse.index} 
-                  className={`hover:bg-slate-900/60 transition-colors ${
-                    pulse.isError 
-                      ? "bg-rose-950/20" 
-                      : pulse.basisMatch 
-                      ? "bg-cyan-950/10" 
-                      : ""
-                  }`}
-                >
-                  <td className="py-2 px-2.5 text-slate-500 text-[11px]">{pulse.index}</td>
-                  
-                  {/* Alice Bit */}
-                  <td className="py-2 px-2.5">
-                    <span className={`px-2 py-0.5 rounded font-bold ${
-                      pulse.aliceBit === 1 ? "bg-cyan-950/80 text-cyan-300 border border-cyan-800/60" : "bg-slate-800 text-slate-300"
-                    }`}>
-                      {pulse.aliceBit}
-                    </span>
-                  </td>
-
-                  {/* Alice Basis */}
-                  <td className="py-2 px-2.5">
-                    <span className={`px-1.5 py-0.5 rounded font-bold ${
-                      pulse.aliceBasis === "+" ? "bg-blue-950 text-blue-400 border border-blue-800" : "bg-purple-950 text-purple-400 border border-purple-800"
-                    }`}>
-                      {pulse.aliceBasis}
-                    </span>
-                  </td>
-
-                  {/* Alice State */}
-                  <td className="py-2 px-2.5 text-slate-300 font-bold">{pulse.aliceState}</td>
-
-                  {/* Eve Column */}
-                  {eveEnabled && (
+        {activeViewMode === "stream" && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs font-mono tabular-nums">
+              <thead>
+                <tr className="border-b border-slate-800 text-[11px] text-slate-400">
+                  <th className="py-2 px-2.5">#</th>
+                  <th className="py-2 px-2.5">Alice Bit</th>
+                  <th className="py-2 px-2.5">Alice Basis</th>
+                  <th className="py-2 px-2.5">State</th>
+                  {eveEnabled && <th className="py-2 px-2.5 text-rose-400">Eve</th>}
+                  <th className="py-2 px-2.5">Bob Basis</th>
+                  <th className="py-2 px-2.5">Bob Meas.</th>
+                  <th className="py-2 px-2.5">Sifting</th>
+                  <th className="py-2 px-2.5">Outcome</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {pulses.slice(0, 16).map((pulse) => (
+                  <tr
+                    key={pulse.index}
+                    className={
+                      pulse.photonLost
+                        ? "opacity-50"
+                        : pulse.isError
+                        ? "bg-rose-950/20"
+                        : pulse.basisMatch
+                        ? "bg-cyan-950/10"
+                        : ""
+                    }
+                  >
+                    <td className="py-2 px-2.5 text-slate-500">{pulse.index}</td>
+                    <td className="py-2 px-2.5 text-slate-200">{pulse.aliceBit}</td>
+                    <td className="py-2 px-2.5 text-cyan-400 font-semibold">{pulse.aliceBasis}</td>
+                    <td className="py-2 px-2.5 text-slate-300">{pulse.aliceState}</td>
+                    {eveEnabled && (
+                      <td className="py-2 px-2.5 text-rose-400">
+                        {pulse.eveIntercepted ? `${pulse.eveBasis} (${pulse.eveBit})` : "—"}
+                      </td>
+                    )}
+                    <td className="py-2 px-2.5 text-purple-400 font-semibold">
+                      {pulse.photonLost ? "—" : pulse.bobBasis}
+                    </td>
+                    <td className="py-2 px-2.5 text-slate-200">
+                      {pulse.photonLost ? "LOST" : pulse.bobMeasurement}
+                    </td>
                     <td className="py-2 px-2.5">
-                      {pulse.eveIntercepted ? (
-                        <span className="text-[10px] text-rose-400 flex items-center gap-1 font-bold">
-                          <Eye className="h-3 w-3" />
-                          <span>{pulse.eveBasis} ({pulse.eveBit})</span>
+                      {pulse.photonLost ? (
+                        <span className="text-slate-500">Attenuated</span>
+                      ) : pulse.basisMatch ? (
+                        <span className="text-emerald-400 flex items-center gap-1">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Match
                         </span>
                       ) : (
-                        <span className="text-slate-600 text-[10px]">Passed</span>
+                        <span className="text-slate-500 flex items-center gap-1">
+                          <XCircle className="h-3.5 w-3.5" /> Mismatch
+                        </span>
                       )}
                     </td>
-                  )}
+                    <td className="py-2 px-2.5">
+                      {pulse.photonLost ? (
+                        <span className="text-slate-500">Dropped</span>
+                      ) : pulse.isError ? (
+                        <span className="text-rose-400 font-semibold">QBER ERROR</span>
+                      ) : pulse.retainedInKey ? (
+                        <span className="text-emerald-400 font-semibold">KEPT</span>
+                      ) : (
+                        <span className="text-slate-500">Sifted Out</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
-                  {/* Bob Basis */}
-                  <td className="py-2 px-2.5">
-                    <span className={`px-1.5 py-0.5 rounded font-bold ${
-                      pulse.bobBasis === "+" ? "bg-blue-950 text-blue-400 border border-blue-800" : "bg-purple-950 text-purple-400 border border-purple-800"
-                    }`}>
-                      {pulse.bobBasis}
-                    </span>
-                  </td>
+        {activeViewMode === "telemetry" && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between text-xs font-mono text-slate-400">
+              <span>QBER (Amber) & Secret Key Rate (Emerald) across 5–120 km SMF-28</span>
+              <span className="text-cyan-400">Current Fiber: {fiberDistanceKm} km</span>
+            </div>
+            <div className="bg-slate-950 rounded-lg border border-slate-800 p-3 overflow-x-auto">
+              <svg ref={curveSvgRef} className="w-full h-auto max-h-[240px]" />
+            </div>
+          </div>
+        )}
 
-                  {/* Bob Measurement */}
-                  <td className="py-2 px-2.5">
-                    <span className={`px-2 py-0.5 rounded font-bold ${
-                      pulse.bobMeasurement === 1 ? "bg-cyan-950/80 text-cyan-300 border border-cyan-800/60" : "bg-slate-800 text-slate-300"
-                    }`}>
-                      {pulse.bobMeasurement}
-                    </span>
-                  </td>
-
-                  {/* Basis Match */}
-                  <td className="py-2 px-2.5">
-                    {pulse.basisMatch ? (
-                      <span className="text-emerald-400 flex items-center gap-1 text-[11px] font-bold">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span>MATCH</span>
-                      </span>
-                    ) : (
-                      <span className="text-slate-500 flex items-center gap-1 text-[11px]">
-                        <XCircle className="h-3.5 w-3.5" />
-                        <span>DISCARD</span>
-                      </span>
-                    )}
-                  </td>
-
-                  {/* Result Status */}
-                  <td className="py-2 px-2.5">
-                    {pulse.isError ? (
-                      <span className="px-2 py-0.5 rounded bg-rose-950 text-rose-400 border border-rose-800 text-[10px] font-bold">
-                        QBER ERROR
-                      </span>
-                    ) : pulse.retainedInKey ? (
-                      <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 text-[10px] font-bold">
-                        KEPT IN KEY
-                      </span>
-                    ) : (
-                      <span className="text-slate-600 text-[10px]">
-                        SIFTED OUT
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {pulses.length > 16 && (
-          <div className="text-center text-[10px] font-mono text-slate-500 pt-2">
-            Showing first 16 of {pulses.length} generated single-photon pulses. Full batch processed for key distillation.
+        {activeViewMode === "steps" && (
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 font-mono text-xs tabular-nums">
+            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800">
+              <div className="text-slate-400 text-[11px]">01. Pulses Emitted</div>
+              <div className="text-xl font-bold text-white mt-1">{stats.pulsesSent}</div>
+            </div>
+            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800">
+              <div className="text-slate-400 text-[11px]">02. Fiber Detected</div>
+              <div className="text-xl font-bold text-cyan-400 mt-1">{stats.pulsesDetected}</div>
+            </div>
+            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800">
+              <div className="text-slate-400 text-[11px]">03. Sifted Matching Bases</div>
+              <div className="text-xl font-bold text-purple-400 mt-1">{stats.siftedBits}</div>
+            </div>
+            <div className="p-3.5 rounded-lg bg-slate-950 border border-slate-800">
+              <div className="text-slate-400 text-[11px]">04. Clean Distilled Key</div>
+              <div className="text-xl font-bold text-emerald-400 mt-1">
+                {stats.eavesdroppingDetected ? 0 : stats.finalSecretKey.length * 4} bits
+              </div>
+            </div>
           </div>
         )}
       </div>
