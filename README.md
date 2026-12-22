@@ -17,7 +17,7 @@
 
 ## Entropy and simulation scope
 
-The current entropy endpoint uses Node.js `crypto.randomBytes`, and the browser path uses Web Crypto `crypto.getRandomValues`. These are cryptographically secure software CSPRNG interfaces, not measurements from a physical quantum-optical QRNG. The Von Neumann and SHA-256 paths are educational post-processing demonstrations, not NIST SP 800-90B conditioning or validation. The BB84/QKD workflow is a simulator; its sample bits/bases are generated for simulation and are not a live quantum channel. Do not describe these outputs as quantum-device entropy or SP 800-90B validated hardware evidence.
+The current entropy endpoint uses Node.js `crypto.randomBytes`, and the browser path uses Web Crypto `crypto.getRandomValues`. These are cryptographically secure software CSPRNG interfaces, not measurements from a physical quantum-optical QRNG. If the server endpoint fails or returns malformed bits, the UI labels the actual sample source as browser Web Crypto and displays a fallback warning rather than attributing those bits to the server. The Von Neumann and SHA-256 paths are educational post-processing demonstrations, not NIST SP 800-90B conditioning or validation. The BB84/QKD workflow is a simulator; its sample bits/bases are generated for simulation and are not a live quantum channel. Do not describe these outputs as quantum-device entropy or SP 800-90B validated hardware evidence.
 
 ## ⚡ Key Capabilities & Modules
 
