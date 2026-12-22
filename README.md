@@ -2,7 +2,7 @@
 
 # ⟁ AEGIS // POST-QUANTUM AUDIT LAB
 
-**CRYPTOGRAPHIC INVENTORY · PQC VALIDATION · QUANTUM-CHANNEL SIMULATION**
+**CRYPTOGRAPHIC INVENTORY · PQC EXPERIMENTS · QUANTUM-CHANNEL SIMULATION**
 
 [![CI](https://github.com/piyyy314/Aegis-Quantum-Security-Suite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/piyyy314/Aegis-Quantum-Security-Suite/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-3b82f6.svg?style=for-the-badge)](LICENSE)
@@ -59,7 +59,7 @@ The current entropy endpoint uses Node.js `crypto.randomBytes`, and the browser 
 - OS/browser CSPRNG entropy acquisition using Node.js `crypto.randomBytes` and Web Crypto `crypto.getRandomValues`; this is **not** a physical quantum-optical QRNG.
 - Full NIST SP 800-22 statistical test suite (Monobit, Block Frequency, Runs, Longest Run, DFT, ApEn, Cusum).
 - **D3.js Real-Time Line Chart** visualizing Shannon Entropy ($H$), Min-Entropy ($H_\infty$), and NIST $p$-values across historical sampling ticks.
-- SP 800-90B continuous health monitoring with simulated hardware tampering injection.
+- Simulated hardware-tampering injection for fault-path demonstrations; SP 800-90B health tests are not implemented.
 
 ### 8. ⚡ Side-Channel Analysis & Fault Injection Lab
 - Simulates power analysis (SPA/DPA) and timing side-channel leaks in non-constant-time lattice polynomial multiplication.
@@ -78,7 +78,7 @@ The current entropy endpoint uses Node.js `crypto.randomBytes`, and the browser 
 - **Data Visualization**: D3.js v7 (Heatmap matrices, multi-series time-series line charts, spectrum bars).
 - **Icons & Motion**: Lucide React, Framer Motion (`motion/react`).
 - **Backend API**: Node.js, Express, Google Gen AI SDK (`@google/genai`).
-- **Crypto Standards**: NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), NIST SP 800-22, NIST SP 800-90B, CNSA 2.0.
+- **Crypto Standards**: NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), NIST SP 800-22, CNSA 2.0. SP 800-90B health-test conformance is not implemented.
 
 ---
 
