@@ -259,7 +259,7 @@ export type EntropySource = "WEB_CRYPTO" | "SERVER_CSPRNG" | "BIASED_OPTICAL";
 export type EntropyExtractor = "RAW_UNCONDITIONED" | "VON_NEUMANN" | "SHA256_CONDITIONER";
 export interface EntropySample {
   bits: string;
-  sourceUsed: EntropySource;
+  sourceUsed: EntropySource | "FAULT_INJECTION";
   warning?: string;
 }
 
@@ -277,7 +277,7 @@ export async function sampleEntropyBitstream(
   if (tampered) {
     return {
       bits: Array.from({ length: 512 }, (_, i) => (i % 8 < 7 ? "1" : "0")).join(""),
-      sourceUsed: source,
+      sourceUsed: "FAULT_INJECTION",
       warning: "Synthetic stuck-bit fault pattern injected; no entropy source was sampled.",
     };
   }
@@ -353,7 +353,7 @@ export default function QrngEntropyLab() {
   const [extractor, setExtractor] = useState<EntropyExtractor>("SHA256_CONDITIONER");
   const [hardwareTampered, setHardwareTampered] = useState<boolean>(false);
   const [isSampling, setIsSampling] = useState<boolean>(false);
-  const [sampleSource, setSampleSource] = useState<EntropySource>("WEB_CRYPTO");
+  const [sampleSource, setSampleSource] = useState<EntropySource | "FAULT_INJECTION">("WEB_CRYPTO");
   const [sampleWarning, setSampleWarning] = useState<string | null>(null);
   const [autoStream, setAutoStream] = useState<boolean>(false);
   const [copiedHex, setCopiedHex] = useState<boolean>(false);
