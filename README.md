@@ -1,15 +1,20 @@
-# Aegis Quantum Lab & Post-Quantum Cryptographic Audit Suite
+<div align="center">
 
-[![NIST FIPS 203](https://img.shields.io/badge/NIST-FIPS%20203%20%28ML--KEM%29-0284c7?style=for-the-badge&logo=shield)](https://csrc.nist.gov/pubs/fips/203/final)
-[![NIST FIPS 204](https://img.shields.io/badge/NIST-FIPS%20204%20%28ML--DSA%29-7c3aed?style=for-the-badge&logo=shield)](https://csrc.nist.gov/pubs/fips/204/final)
-[![NIST FIPS 205](https://img.shields.io/badge/NIST-FIPS%20205%20%28SLH--DSA%29-059669?style=for-the-badge&logo=shield)](https://csrc.nist.gov/pubs/fips/205/final)
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=for-the-badge)](LICENSE)
-[![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg?style=for-the-badge)](.github/workflows/ci.yml)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
-[![React 19](https://img.shields.io/badge/React-19.0-61dafb?style=for-the-badge&logo=react)](https://react.dev/)
-[![D3.js](https://img.shields.io/badge/D3.js-v7-f97316?style=for-the-badge&logo=d3.js)](https://d3js.org/)
+# ⟁ AEGIS // POST-QUANTUM AUDIT LAB
 
-**Aegis Quantum Lab** is an enterprise-grade Post-Quantum Cryptography (PQC) Migration Platform, Quantum Random Number Generator (QRNG) Telemetry Suite, and Harvest-Now-Decrypt-Later (HNDL) Threat Simulator. It enables cybersecurity engineers, cryptographic auditors, and security operations centers (SOC) to evaluate their Cryptographic Software Bill of Materials (C-SBOM) against finalized NIST FIPS standards (August 13, 2024 releases: FIPS 203, FIPS 204, and FIPS 205).
+**CRYPTOGRAPHIC INVENTORY · PQC VALIDATION · QUANTUM-CHANNEL SIMULATION**
+
+[![CI](https://github.com/piyyy314/Aegis-Quantum-Security-Suite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/piyyy314/Aegis-Quantum-Security-Suite/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-3b82f6.svg?style=for-the-badge)](LICENSE)
+[![React 19](https://img.shields.io/badge/React-19-61dafb.svg?style=for-the-badge&logo=react)](https://react.dev/)
+[![TypeScript 5.8](https://img.shields.io/badge/TypeScript-5.8-3178c6.svg?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
+[![NIST PQC](https://img.shields.io/badge/Standards-FIPS%20203%20%2F%20204%20%2F%20205-6d28d9.svg?style=for-the-badge)](https://csrc.nist.gov/projects/post-quantum-cryptography)
+
+*A research suite for cryptographic inventory, post-quantum algorithm experiments, threat modeling, and security audit workflows.*
+
+**Measurement boundary:** software CSPRNG output is not physical QRNG entropy. BB84/QKD and hardware-tampering scenarios are simulations unless independently connected to verified quantum hardware.
+
+</div>
 
 ---
 
