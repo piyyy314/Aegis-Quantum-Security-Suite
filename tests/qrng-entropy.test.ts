@@ -12,8 +12,8 @@ const deterministicCrypto = {
   subtle: webcrypto.subtle,
 } as unknown as Crypto;
 
-const response = (bits: unknown, ok = true) =>
-  ({ ok, json: async () => ({ bits }) }) as Response;
+const response = (bits: unknown, ok = true, status = ok ? 200 : 503) =>
+  ({ ok, status, json: async () => ({ bits }) }) as Response;
 
 test("server CSPRNG bits feed the Von Neumann extractor", async () => {
   const serverBits = "0110".repeat(128);
