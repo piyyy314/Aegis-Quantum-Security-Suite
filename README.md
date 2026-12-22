@@ -83,8 +83,8 @@
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/aegis-quantum/aegis-quantum-lab.git
-   cd aegis-quantum-lab
+   git clone https://github.com/piyyy314/Aegis-Quantum-Security-Suite.git
+   cd Aegis-Quantum-Security-Suite
    ```
 
 2. Install dependencies:
