@@ -13,6 +13,10 @@
 
 ---
 
+## Entropy and simulation scope
+
+The current entropy endpoint uses Node.js `crypto.randomBytes`, and the browser path uses Web Crypto `crypto.getRandomValues`. These are cryptographically secure software CSPRNG interfaces, not measurements from a physical quantum-optical QRNG. The BB84/QKD workflow is a simulator; its sample bits/bases are generated for simulation and are not a live quantum channel. Do not describe these outputs as quantum-device entropy or SP 800-90B validated hardware evidence.
+
 ## ⚡ Key Capabilities & Modules
 
 ### 1. 🛡️ Command Center & Security Operations Center (SOC)
@@ -47,7 +51,7 @@
 - Generates compliant OpenSSL 3.3+ diagnostic commands for testing live TLS 1.3 quantum-safe handshakes.
 
 ### 7. 🎲 QRNG & NIST SP 800-22 Test Battery (with D3 Line Chart)
-- True non-deterministic random bit extraction from quantum optical sources (Vacuum Fluctuations, Laser Phase Noise, Photon Arrival).
+- OS/browser CSPRNG entropy acquisition using Node.js `crypto.randomBytes` and Web Crypto `crypto.getRandomValues`; this is **not** a physical quantum-optical QRNG.
 - Full NIST SP 800-22 statistical test suite (Monobit, Block Frequency, Runs, Longest Run, DFT, ApEn, Cusum).
 - **D3.js Real-Time Line Chart** visualizing Shannon Entropy ($H$), Min-Entropy ($H_\infty$), and NIST $p$-values across historical sampling ticks.
 - SP 800-90B continuous health monitoring with simulated hardware tampering injection.
