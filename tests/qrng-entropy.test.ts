@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { webcrypto } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { sampleEntropyBitstream } from "../src/components/QrngEntropyLab";
 
 const deterministicCrypto = {
@@ -82,4 +83,12 @@ test("fault injection remains a deterministic test pattern", async () => {
   );
   assert.equal(result.length, 512);
   assert.equal(result.slice(0, 8), "11111110");
+});
+
+test("security policy does not claim unsupported FIPS or SP 800-90B validation", () => {
+  const policy = readFileSync(new URL("../SECURITY.md", import.meta.url), "utf8");
+  assert.doesNotMatch(policy, /Fully Supported/);
+  assert.match(policy, /no ML-KEM implementation or FIPS validation/i);
+  assert.match(policy, /NIST SP 800-90B\s*\|\s*Not implemented/i);
+  assert.doesNotMatch(policy, /security@aegis-quantum\.org|0xAEG1S2024PQC/);
 });
