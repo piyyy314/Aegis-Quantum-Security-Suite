@@ -618,9 +618,9 @@ export default function QrngEntropyLab() {
                 }}
                 className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-2 text-emerald-300 font-semibold outline-none"
               >
-                <option value="WEB_CRYPTO">Web Crypto CSPRNG (Local Hardware)</option>
+                <option value="WEB_CRYPTO">Browser Web Crypto CSPRNG</option>
                 <option value="SERVER_CSPRNG">Node.js Server CSPRNG (/api/qrng/entropy)</option>
-                <option value="BIASED_OPTICAL">Biased Optical Diode (68% Asymmetry)</option>
+                <option value="BIASED_OPTICAL">Simulated Biased Optical Diode (68% Asymmetry)</option>
               </select>
             </div>
 
@@ -773,7 +773,7 @@ export default function QrngEntropyLab() {
           <div className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-emerald-400" />
             <h3 className="text-xs font-semibold text-white font-mono">
-              NIST SP 800-22 Statistical Test Battery (Computed Live on {bitStream.length}-bit Sample)
+              7 Selected NIST SP 800-22 Tests (Computed on {bitStream.length}-bit Sample)
             </h3>
           </div>
           <span className="text-xs font-mono text-slate-400">Pass threshold: p ≥ 0.0100</span>
