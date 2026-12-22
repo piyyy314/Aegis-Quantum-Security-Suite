@@ -24,8 +24,8 @@ The current entropy endpoint uses Node.js `crypto.randomBytes`, and the browser 
 - Live active threat counter measures for Harvest-Now-Decrypt-Later (HNDL) wire interception.
 - Interactive C-SBOM risk distribution telemetry.
 
-### 2. 🧠 AI Cryptographic Auditor (Gemini 2.5 Flash Powered)
-- AI-driven automated analysis of Cryptographic Software Bills of Materials (C-SBOM).
+### 2. 🧠 AI Cryptographic Auditor (Gemini 4 Hydrogen / Helium)
+- Server-side Google Gen AI integration with Gemini 4 Hydrogen and Gemini Helium fallback for automated analysis of Cryptographic Software Bills of Materials (C-SBOM).
 - Identifies EOL software (e.g., OpenSSL 1.1.1t), Round 3 draft algorithm mismatches, and deprecated TLS ciphers.
 - Generates actionable step-by-step remediation playbooks aligned with CNSA 2.0 timelines (2024–2033).
 
