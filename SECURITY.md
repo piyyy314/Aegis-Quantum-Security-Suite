@@ -1,26 +1,24 @@
 # Security Policy
 
-## Security & Post-Quantum Compliance Statement
+## Security and PQC Research Scope
 
-Aegis Quantum Lab provides security auditing and diagnostic tools for Post-Quantum Cryptography (PQC) migrations. While the simulator components model real-world physical and mathematical phenomena (including Gaussian Boson Sampling, Quantum Key Distribution, and Lattice Side-Channels), production cryptographic operations must always rely on audited, standardized crypto provider implementations (e.g., OpenSSL 3.3+ with `oqs-provider`, `liboqs` v0.11.0+, or hardware HSMs compliant with FIPS 140-3).
+Aegis Quantum Lab is a research UI and experimental workflow collection. It includes software-CSPRNG entropy sampling, a subset of NIST SP 800-22 statistical tests, and simulations of quantum-channel and side-channel concepts. It is not a certified cryptographic module, a FIPS-validated implementation, or a physical QRNG.
+
+Production cryptographic operations must use independently audited, standardized implementations and appropriate validation processes (for example, a validated provider or HSM where required). Do not treat this repository's UI, simulations, statistical samples, or labels as proof of algorithm conformance or compliance.
 
 ## Reporting Vulnerabilities
 
-If you discover a security vulnerability or cryptographic implementation gap in Aegis Quantum Lab, please report it privately:
+Please use GitHub's private vulnerability reporting feature for this repository if it is enabled. If private reporting is unavailable, contact the repository maintainer through a verified contact channel. Do not publish exploit details or secrets in public issues.
 
-1. **Email**: `security@aegis-quantum.org`
-2. **GPG Key ID**: `0xAEG1S2024PQC`
-3. **Response Time**: We acknowledge reports within 24 hours and aim to provide a resolution or mitigation plan within 7 business days.
+No security email address, GPG key, or response-time commitment is published here until the repository owner has verified and approved those details.
 
-Do not create public GitHub issues for security vulnerabilities or active exploit disclosures.
+## Supported Standards and Implementations
 
-## Supported Versions
-
-| Component / Standard | Version / Specification | Status |
-| :--- | :--- | :--- |
-| NIST FIPS 203 | ML-KEM (Module-Lattice KEM) | Fully Supported (Final August 2024 Standard) |
-| NIST FIPS 204 | ML-DSA (Module-Lattice Signature) | Fully Supported (Final August 2024 Standard) |
-| NIST FIPS 205 | SLH-DSA (Stateless Hash Signature) | Fully Supported (Final August 2024 Standard) |
-| NIST FIPS 206 Draft | FN-DSA (Falcon Signature) | Experimental Support |
-| NIST SP 800-22 | Statistical Test Suite for Randomness | Fully Supported |
-| NIST SP 800-90B | Entropy Source Validation | Fully Supported |
+| Standard / Component | Current repository status |
+| :--- | :--- |
+| NIST FIPS 203 (ML-KEM) | Standard referenced for research; no ML-KEM implementation or FIPS validation is provided by this repository. |
+| NIST FIPS 204 (ML-DSA) | Standard referenced for research; no ML-DSA implementation or FIPS validation is provided by this repository. |
+| NIST FIPS 205 (SLH-DSA) | Standard referenced for research; no SLH-DSA implementation or FIPS validation is provided by this repository. |
+| NIST FIPS 206 Draft (FN-DSA) | Research reference only; no implementation or conformance claim. |
+| NIST SP 800-22 | Seven selected statistical tests are implemented as an educational subset; this is not the complete test battery or a validation certification. |
+| NIST SP 800-90B | Not implemented. No entropy-source validation or health-test conformance is claimed. |
