@@ -255,9 +255,85 @@ function runNistSuite(bits: string): NistTestResult[] {
   ];
 }
 
+export type EntropySource = "WEB_CRYPTO" | "SERVER_CSPRNG" | "BIASED_OPTICAL";
+export type EntropyExtractor = "RAW_UNCONDITIONED" | "VON_NEUMANN" | "SHA256_CONDITIONER";
+
+/**
+ * Samples software CSPRNG bits or an explicitly synthetic biased source.
+ * This helper never claims to read a physical quantum entropy source.
+ */
+export async function sampleEntropyBitstream(
+  source: EntropySource,
+  extractor: EntropyExtractor,
+  tampered: boolean,
+  fetchImpl: typeof fetch = fetch,
+  cryptoImpl: Crypto = crypto
+): Promise<string> {
+  if (tampered) {
+    return Array.from({ length: 512 }, (_, i) => (i % 8 < 7 ? "1" : "0")).join("");
+  }
+
+  let bits: string | null = null;
+  if (source === "SERVER_CSPRNG") {
+    try {
+      const response = await fetchImpl("/api/qrng/entropy?bytes=64");
+      if (response.ok) {
+        const data = (await response.json()) as { bits?: unknown };
+        if (typeof data.bits === "string" && /^[01]+$/.test(data.bits) && data.bits.length >= 512) {
+          bits = data.bits.slice(0, 512);
+        }
+      }
+    } catch {
+      // Fall back to the browser CSPRNG below. Never return the zero-filled buffer.
+    }
+  }
+
+  if (bits === null) {
+    const rawBytes = new Uint8Array(64);
+    cryptoImpl.getRandomValues(rawBytes);
+    bits = Array.from(rawBytes).map((byte) => byte.toString(2).padStart(8, "0")).join("");
+  }
+
+  if (source === "BIASED_OPTICAL") {
+    const rawBytes = new Uint8Array(64);
+    for (let i = 0; i < rawBytes.length; i += 1) {
+      rawBytes[i] = Number.parseInt(bits.slice(i * 8, (i + 1) * 8), 2);
+    }
+    bits = Array.from(rawBytes)
+      .flatMap((byte) =>
+        Array.from({ length: 8 }, (_, bitIdx) => {
+          const bit = (byte >> bitIdx) & 1;
+          return bit === 1 || byte % 5 === 0 ? "1" : "0";
+        })
+      )
+      .join("");
+  }
+
+  if (extractor === "RAW_UNCONDITIONED") return bits;
+
+  if (extractor === "VON_NEUMANN") {
+    let debiased = "";
+    for (let i = 0; i + 1 < bits.length; i += 2) {
+      const pair = bits.slice(i, i + 2);
+      if (pair === "01") debiased += "0";
+      else if (pair === "10") debiased += "1";
+    }
+    return debiased.length >= 64 ? debiased : bits;
+  }
+
+  const half = Math.floor(bits.length / 2);
+  const first = new Uint8Array(
+    await cryptoImpl.subtle.digest("SHA-256", new TextEncoder().encode(bits.slice(0, half)))
+  );
+  const second = new Uint8Array(
+    await cryptoImpl.subtle.digest("SHA-256", new TextEncoder().encode(bits.slice(half)))
+  );
+  return [...first, ...second].map((byte) => byte.toString(2).padStart(8, "0")).join("");
+}
+
 export default function QrngEntropyLab() {
-  const [sourceType, setSourceType] = useState<"WEB_CRYPTO" | "SERVER_CSPRNG" | "BIASED_OPTICAL">("WEB_CRYPTO");
-  const [extractor, setExtractor] = useState<"RAW_PHYSICAL" | "VON_NEUMANN" | "SHA256_CONDITIONER">("SHA256_CONDITIONER");
+  const [sourceType, setSourceType] = useState<EntropySource>("WEB_CRYPTO");
+  const [extractor, setExtractor] = useState<EntropyExtractor>("SHA256_CONDITIONER");
   const [hardwareTampered, setHardwareTampered] = useState<boolean>(false);
   const [isSampling, setIsSampling] = useState<boolean>(false);
   const [autoStream, setAutoStream] = useState<boolean>(false);
@@ -266,74 +342,8 @@ export default function QrngEntropyLab() {
   const chartSvgRef = useRef<SVGSVGElement | null>(null);
 
   const sampleBitstream = useCallback(
-    async (
-      source: typeof sourceType,
-      ext: typeof extractor,
-      tampered: boolean
-    ): Promise<string> => {
-      if (tampered) {
-        // Stuck-at-one fault pattern (violates RCT/APT immediately)
-        return Array.from({ length: 512 }, (_, i) => (i % 8 < 7 ? "1" : "0")).join("");
-      }
-
-      let rawBytes = new Uint8Array(64);
-      if (source === "SERVER_CSPRNG") {
-        try {
-          const res = await fetch("/api/qrng/entropy?bytes=64");
-          if (res.ok) {
-            const data = await res.json();
-            if (typeof data.bits === "string" && data.bits.length >= 256) {
-              if (ext === "RAW_PHYSICAL") return data.bits;
-              // Condition via Web Crypto SHA-256 chunks
-              if (ext === "SHA256_CONDITIONER") {
-                const h1 = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data.bits.slice(0, 256))));
-                const h2 = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data.bits.slice(256))));
-                return [...h1, ...h2].map((b) => b.toString(2).padStart(8, "0")).join("");
-              }
-            }
-          }
-        } catch {
-          crypto.getRandomValues(rawBytes);
-        }
-      } else {
-        crypto.getRandomValues(rawBytes);
-      }
-
-      let bits = Array.from(rawBytes)
-        .map((b) => b.toString(2).padStart(8, "0"))
-        .join("");
-
-      if (source === "BIASED_OPTICAL") {
-        // Inject realistic 68% detector asymmetry on raw source
-        bits = Array.from(rawBytes)
-          .flatMap((byte) =>
-            Array.from({ length: 8 }, (_, bitIdx) => {
-              const bit = (byte >> bitIdx) & 1;
-              return bit === 1 || (byte % 5 === 0) ? "1" : "0";
-            })
-          )
-          .join("");
-      }
-
-      if (ext === "VON_NEUMANN") {
-        let debias = "";
-        for (let i = 0; i + 1 < bits.length; i += 2) {
-          const pair = bits.slice(i, i + 2);
-          if (pair === "01") debias += "0";
-          else if (pair === "10") debias += "1";
-        }
-        return debias.length >= 64 ? debias : bits;
-      }
-
-      if (ext === "SHA256_CONDITIONER") {
-        const half = Math.floor(bits.length / 2);
-        const h1 = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(bits.slice(0, half))));
-        const h2 = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(bits.slice(half))));
-        return [...h1, ...h2].map((b) => b.toString(2).padStart(8, "0")).join("");
-      }
-
-      return bits;
-    },
+    (source: EntropySource, ext: EntropyExtractor, tampered: boolean) =>
+      sampleEntropyBitstream(source, ext, tampered),
     []
   );
 
@@ -526,10 +536,10 @@ export default function QrngEntropyLab() {
           </div>
           <div>
             <h2 className="text-base font-bold text-white tracking-tight font-display">
-              Live Entropy Lab & NIST SP 800-22 Statistical Suite
+              CSPRNG Entropy Lab & 7 Selected NIST SP 800-22 Tests
             </h2>
             <p className="text-xs text-slate-400 mt-0.5 max-w-2xl">
-              Pulls live cryptographic bytes from Web Crypto or Node.js CSPRNG, computes real Shannon & Min-Entropy, and runs 7 live NIST SP 800-22 statistical hypothesis tests.
+              Pulls live cryptographic bytes from Web Crypto or Node.js CSPRNG, computes real Shannon & Min-Entropy, and runs 7 selected NIST SP 800-22 statistical hypothesis tests; it is not the complete SP 800-22 battery or a SP 800-90B validation.
             </p>
           </div>
         </div>
@@ -625,9 +635,9 @@ export default function QrngEntropyLab() {
                 }}
                 className="w-full bg-slate-950 border border-slate-800 rounded px-2.5 py-2 text-white outline-none"
               >
-                <option value="SHA256_CONDITIONER">SHA-256 Conditioner (SP 800-90B)</option>
+                <option value="SHA256_CONDITIONER">SHA-256 Conditioner (not SP 800-90B validated)</option>
                 <option value="VON_NEUMANN">Von Neumann Pairwise De-biasing</option>
-                <option value="RAW_PHYSICAL">Raw Unconditioned Bits</option>
+                <option value="RAW_UNCONDITIONED">Raw Unconditioned CSPRNG Bits</option>
               </select>
             </div>
 
