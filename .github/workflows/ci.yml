@@ -25,7 +25,10 @@ jobs:
           cache-dependency-path: 'package-lock.json'
 
       - name: Install dependencies
-        run: npm ci || npm install
+        run: npm ci
+
+      - name: Run QRNG entropy regression tests
+        run: npm test
 
       - name: Typecheck and Build
         run: npm run build
