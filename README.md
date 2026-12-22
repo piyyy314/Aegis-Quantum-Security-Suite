@@ -1,5 +1,3 @@
-<div align="center">
-
 # ⟁ AEGIS // POST-QUANTUM AUDIT LAB
 
 **CRYPTOGRAPHIC INVENTORY · PQC EXPERIMENTS · QUANTUM-CHANNEL SIMULATION**
@@ -14,13 +12,12 @@
 
 **Measurement boundary:** software CSPRNG output is not physical QRNG entropy. BB84/QKD and hardware-tampering scenarios are simulations unless independently connected to verified quantum hardware.
 
-</div>
 
 ---
 
 ## Entropy and simulation scope
 
-The current entropy endpoint uses Node.js `crypto.randomBytes`, and the browser path uses Web Crypto `crypto.getRandomValues`. These are cryptographically secure software CSPRNG interfaces, not measurements from a physical quantum-optical QRNG. The BB84/QKD workflow is a simulator; its sample bits/bases are generated for simulation and are not a live quantum channel. Do not describe these outputs as quantum-device entropy or SP 800-90B validated hardware evidence.
+The current entropy endpoint uses Node.js `crypto.randomBytes`, and the browser path uses Web Crypto `crypto.getRandomValues`. These are cryptographically secure software CSPRNG interfaces, not measurements from a physical quantum-optical QRNG. The Von Neumann and SHA-256 paths are educational post-processing demonstrations, not NIST SP 800-90B conditioning or validation. The BB84/QKD workflow is a simulator; its sample bits/bases are generated for simulation and are not a live quantum channel. Do not describe these outputs as quantum-device entropy or SP 800-90B validated hardware evidence.
 
 ## ⚡ Key Capabilities & Modules
 
@@ -57,7 +54,7 @@ The current entropy endpoint uses Node.js `crypto.randomBytes`, and the browser 
 
 ### 7. 🎲 QRNG & NIST SP 800-22 Test Battery (with D3 Line Chart)
 - OS/browser CSPRNG entropy acquisition using Node.js `crypto.randomBytes` and Web Crypto `crypto.getRandomValues`; this is **not** a physical quantum-optical QRNG.
-- Full NIST SP 800-22 statistical test suite (Monobit, Block Frequency, Runs, Longest Run, DFT, ApEn, Cusum).
+- 7 selected NIST SP 800-22 statistical tests (not the full 15-test battery) (Monobit, Block Frequency, Runs, Longest Run, DFT, ApEn, Cusum).
 - **D3.js Real-Time Line Chart** visualizing Shannon Entropy ($H$), Min-Entropy ($H_\infty$), and NIST $p$-values across historical sampling ticks.
 - Simulated hardware-tampering injection for fault-path demonstrations; SP 800-90B health tests are not implemented.
 
