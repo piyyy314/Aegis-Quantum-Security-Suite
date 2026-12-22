@@ -24,7 +24,9 @@ test("server CSPRNG bits feed the Von Neumann extractor", async () => {
     async () => response(serverBits),
     deterministicCrypto,
   );
-  assert.equal(result, "01".repeat(128));
+  assert.equal(result.bits, "01".repeat(128));
+  assert.equal(result.sourceUsed, "SERVER_CSPRNG");
+  assert.equal(result.warning, undefined);
 });
 
 test("server CSPRNG raw path returns validated bits, not a zero buffer", async () => {
@@ -36,7 +38,8 @@ test("server CSPRNG raw path returns validated bits, not a zero buffer", async (
     async () => response(serverBits),
     deterministicCrypto,
   );
-  assert.equal(result, serverBits);
+  assert.equal(result.bits, serverBits);
+  assert.equal(result.sourceUsed, "SERVER_CSPRNG");
 });
 
 test("non-OK server response falls back to browser CSPRNG", async () => {
@@ -47,7 +50,9 @@ test("non-OK server response falls back to browser CSPRNG", async () => {
     async () => response("", false),
     deterministicCrypto,
   );
-  assert.equal(result, "10101010".repeat(64));
+  assert.equal(result.bits, "10101010".repeat(64));
+  assert.equal(result.sourceUsed, "WEB_CRYPTO");
+  assert.match(result.warning ?? "", /fallback was used/);
 });
 
 test("malformed server bits fall back to browser CSPRNG", async () => {
@@ -58,7 +63,9 @@ test("malformed server bits fall back to browser CSPRNG", async () => {
     async () => response("not-bits"),
     deterministicCrypto,
   );
-  assert.equal(result, "10101010".repeat(64));
+  assert.equal(result.bits, "10101010".repeat(64));
+  assert.equal(result.sourceUsed, "WEB_CRYPTO");
+  assert.match(result.warning ?? "", /malformed entropy bits/);
 });
 
 test("SHA-256 conditioning always returns 512 output bits", async () => {
@@ -69,8 +76,9 @@ test("SHA-256 conditioning always returns 512 output bits", async () => {
     async () => response("0101".repeat(128)),
     deterministicCrypto,
   );
-  assert.equal(result.length, 512);
-  assert.match(result, /^[01]+$/);
+  assert.equal(result.bits.length, 512);
+  assert.match(result.bits, /^[01]+$/);
+  assert.equal(result.sourceUsed, "SERVER_CSPRNG");
 });
 
 test("fault injection remains a deterministic test pattern", async () => {
@@ -81,8 +89,10 @@ test("fault injection remains a deterministic test pattern", async () => {
     async () => response(""),
     deterministicCrypto,
   );
-  assert.equal(result.length, 512);
-  assert.equal(result.slice(0, 8), "11111110");
+  assert.equal(result.bits.length, 512);
+  assert.equal(result.bits.slice(0, 8), "11111110");
+  assert.equal(result.sourceUsed, "FAULT_INJECTION");
+  assert.match(result.warning ?? "", /no entropy source was sampled/);
 });
 
 test("security policy does not claim unsupported FIPS or SP 800-90B validation", () => {
@@ -91,4 +101,16 @@ test("security policy does not claim unsupported FIPS or SP 800-90B validation",
   assert.match(policy, /no ML-KEM implementation or FIPS validation/i);
   assert.match(policy, /NIST SP 800-90B\s*\|\s*Not implemented/i);
   assert.doesNotMatch(policy, /security@aegis-quantum\.org|0xAEG1S2024PQC/);
+});
+
+test("biased optical source is explicitly labeled as a simulation", async () => {
+  const result = await sampleEntropyBitstream(
+    "BIASED_OPTICAL",
+    "RAW_UNCONDITIONED",
+    false,
+    async () => response(""),
+    deterministicCrypto,
+  );
+  assert.equal(result.sourceUsed, "BIASED_OPTICAL");
+  assert.match(result.warning ?? "", /not physical optical entropy/);
 });
