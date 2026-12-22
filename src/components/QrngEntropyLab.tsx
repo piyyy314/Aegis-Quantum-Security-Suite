@@ -257,6 +257,11 @@ function runNistSuite(bits: string): NistTestResult[] {
 
 export type EntropySource = "WEB_CRYPTO" | "SERVER_CSPRNG" | "BIASED_OPTICAL";
 export type EntropyExtractor = "RAW_UNCONDITIONED" | "VON_NEUMANN" | "SHA256_CONDITIONER";
+export interface EntropySample {
+  bits: string;
+  sourceUsed: EntropySource;
+  warning?: string;
+}
 
 /**
  * Samples software CSPRNG bits or an explicitly synthetic biased source.
@@ -268,12 +273,18 @@ export async function sampleEntropyBitstream(
   tampered: boolean,
   fetchImpl: typeof fetch = fetch,
   cryptoImpl: Crypto = crypto
-): Promise<string> {
+ ): Promise<EntropySample> {
   if (tampered) {
-    return Array.from({ length: 512 }, (_, i) => (i % 8 < 7 ? "1" : "0")).join("");
+    return {
+      bits: Array.from({ length: 512 }, (_, i) => (i % 8 < 7 ? "1" : "0")).join(""),
+      sourceUsed: source,
+      warning: "Synthetic stuck-bit fault pattern injected; no entropy source was sampled.",
+    };
   }
 
   let bits: string | null = null;
+  let sourceUsed: EntropySource = source;
+  let warning: string | undefined;
   if (source === "SERVER_CSPRNG") {
     try {
       const response = await fetchImpl("/api/qrng/entropy?bytes=64");
@@ -281,20 +292,26 @@ export async function sampleEntropyBitstream(
         const data = (await response.json()) as { bits?: unknown };
         if (typeof data.bits === "string" && /^[01]+$/.test(data.bits) && data.bits.length >= 512) {
           bits = data.bits.slice(0, 512);
+        } else {
+          warning = "Server returned malformed entropy bits; browser Web Crypto fallback was used."; 
         }
+      } else {
+        warning = `Server CSPRNG endpoint returned HTTP ${response.status}; browser Web Crypto fallback was used.`;
       }
     } catch {
-      // Fall back to the browser CSPRNG below. Never return the zero-filled buffer.
+      warning = "Server CSPRNG endpoint was unavailable; browser Web Crypto fallback was used.";
     }
   }
 
   if (bits === null) {
+    sourceUsed = "WEB_CRYPTO";
     const rawBytes = new Uint8Array(64);
     cryptoImpl.getRandomValues(rawBytes);
     bits = Array.from(rawBytes).map((byte) => byte.toString(2).padStart(8, "0")).join("");
   }
 
   if (source === "BIASED_OPTICAL") {
+    warning = "Synthetic biased optical-source simulation applied to CSPRNG bytes; this is not physical optical entropy.";
     const rawBytes = new Uint8Array(64);
     for (let i = 0; i < rawBytes.length; i += 1) {
       rawBytes[i] = Number.parseInt(bits.slice(i * 8, (i + 1) * 8), 2);
@@ -309,7 +326,7 @@ export async function sampleEntropyBitstream(
       .join("");
   }
 
-  if (extractor === "RAW_UNCONDITIONED") return bits;
+  if (extractor === "RAW_UNCONDITIONED") return { bits, sourceUsed, warning };
 
   if (extractor === "VON_NEUMANN") {
     let debiased = "";
@@ -318,7 +335,7 @@ export async function sampleEntropyBitstream(
       if (pair === "01") debiased += "0";
       else if (pair === "10") debiased += "1";
     }
-    return debiased.length >= 64 ? debiased : bits;
+    return { bits: debiased.length >= 64 ? debiased : bits, sourceUsed, warning };
   }
 
   const half = Math.floor(bits.length / 2);
@@ -328,7 +345,7 @@ export async function sampleEntropyBitstream(
   const second = new Uint8Array(
     await cryptoImpl.subtle.digest("SHA-256", new TextEncoder().encode(bits.slice(half)))
   );
-  return [...first, ...second].map((byte) => byte.toString(2).padStart(8, "0")).join("");
+  return { bits: [...first, ...second].map((byte) => byte.toString(2).padStart(8, "0")).join(""), sourceUsed, warning };
 }
 
 export default function QrngEntropyLab() {
@@ -336,6 +353,8 @@ export default function QrngEntropyLab() {
   const [extractor, setExtractor] = useState<EntropyExtractor>("SHA256_CONDITIONER");
   const [hardwareTampered, setHardwareTampered] = useState<boolean>(false);
   const [isSampling, setIsSampling] = useState<boolean>(false);
+  const [sampleSource, setSampleSource] = useState<EntropySource>("WEB_CRYPTO");
+  const [sampleWarning, setSampleWarning] = useState<string | null>(null);
   const [autoStream, setAutoStream] = useState<boolean>(false);
   const [copiedHex, setCopiedHex] = useState<boolean>(false);
 
@@ -379,8 +398,11 @@ export default function QrngEntropyLab() {
   const triggerSample = useCallback(
     async (src = sourceType, ext = extractor, tamp = hardwareTampered) => {
       setIsSampling(true);
-      const nextBits = await sampleBitstream(src, ext, tamp);
+      const sample = await sampleBitstream(src, ext, tamp);
+      const nextBits = sample.bits;
       setBitStream(nextBits);
+      setSampleSource(sample.sourceUsed);
+      setSampleWarning(sample.warning ?? null);
       const metrics = computeEntropyMetrics(nextBits);
       const suite = runNistSuite(nextBits);
 
@@ -622,6 +644,12 @@ export default function QrngEntropyLab() {
                 <option value="SERVER_CSPRNG">Node.js Server CSPRNG (/api/qrng/entropy)</option>
                 <option value="BIASED_OPTICAL">Simulated Biased Optical Diode (68% Asymmetry)</option>
               </select>
+            </div>
+
+            <div className="rounded border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-400">
+              <div>Requested source: <span className="text-slate-200">{sourceType}</span></div>
+              <div>Actual sample source: <span className={sampleSource === sourceType ? "text-emerald-300" : "text-amber-300"}>{sampleSource}</span></div>
+              {sampleWarning && <p role="status" className="mt-1 text-amber-300">{sampleWarning}</p>}
             </div>
 
             <div>
