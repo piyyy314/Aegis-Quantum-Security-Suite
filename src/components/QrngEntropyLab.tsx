@@ -311,6 +311,8 @@ export async function sampleEntropyBitstream(
   }
 
   if (source === "BIASED_OPTICAL") {
+    // This label identifies the synthetic mode, not a physical optical source.
+    sourceUsed = "BIASED_OPTICAL";
     warning = "Synthetic biased optical-source simulation applied to CSPRNG bytes; this is not physical optical entropy.";
     const rawBytes = new Uint8Array(64);
     for (let i = 0; i < rawBytes.length; i += 1) {
