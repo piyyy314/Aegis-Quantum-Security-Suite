@@ -1,17 +1,23 @@
-# Aegis Quantum Lab & Post-Quantum Cryptographic Audit Suite
+# ⟁ AEGIS // POST-QUANTUM AUDIT LAB
 
-[![NIST FIPS 203](https://img.shields.io/badge/NIST-FIPS%20203%20%28ML--KEM%29-0284c7?style=for-the-badge&logo=shield)](https://csrc.nist.gov/pubs/fips/203/final)
-[![NIST FIPS 204](https://img.shields.io/badge/NIST-FIPS%20204%20%28ML--DSA%29-7c3aed?style=for-the-badge&logo=shield)](https://csrc.nist.gov/pubs/fips/204/final)
-[![NIST FIPS 205](https://img.shields.io/badge/NIST-FIPS%20205%20%28SLH--DSA%29-059669?style=for-the-badge&logo=shield)](https://csrc.nist.gov/pubs/fips/205/final)
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=for-the-badge)](LICENSE)
-[![Build Status](https://img.shields.io/badge/Build-Passing-brightgreen.svg?style=for-the-badge)](.github/workflows/ci.yml)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
-[![React 19](https://img.shields.io/badge/React-19.0-61dafb?style=for-the-badge&logo=react)](https://react.dev/)
-[![D3.js](https://img.shields.io/badge/D3.js-v7-f97316?style=for-the-badge&logo=d3.js)](https://d3js.org/)
+**CRYPTOGRAPHIC INVENTORY · PQC EXPERIMENTS · QUANTUM-CHANNEL SIMULATION**
 
-**Aegis Quantum Lab** is an enterprise-grade Post-Quantum Cryptography (PQC) Migration Platform, Quantum Random Number Generator (QRNG) Telemetry Suite, and Harvest-Now-Decrypt-Later (HNDL) Threat Simulator. It enables cybersecurity engineers, cryptographic auditors, and security operations centers (SOC) to evaluate their Cryptographic Software Bill of Materials (C-SBOM) against finalized NIST FIPS standards (August 13, 2024 releases: FIPS 203, FIPS 204, and FIPS 205).
+[![CI](https://github.com/piyyy314/Aegis-Quantum-Security-Suite/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/piyyy314/Aegis-Quantum-Security-Suite/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-3b82f6.svg?style=for-the-badge)](LICENSE)
+[![React 19](https://img.shields.io/badge/React-19-61dafb.svg?style=for-the-badge&logo=react)](https://react.dev/)
+[![TypeScript 5.8](https://img.shields.io/badge/TypeScript-5.8-3178c6.svg?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
+[![NIST PQC](https://img.shields.io/badge/Standards-FIPS%20203%20%2F%20204%20%2F%20205-6d28d9.svg?style=for-the-badge)](https://csrc.nist.gov/projects/post-quantum-cryptography)
+
+*A research suite for cryptographic inventory, post-quantum algorithm experiments, threat modeling, and security audit workflows.*
+
+**Measurement boundary:** software CSPRNG output is not physical QRNG entropy. BB84/QKD and hardware-tampering scenarios are simulations unless independently connected to verified quantum hardware.
+
 
 ---
+
+## Entropy and simulation scope
+
+The current entropy endpoint uses Node.js `crypto.randomBytes`, and the browser path uses Web Crypto `crypto.getRandomValues`. These are cryptographically secure software CSPRNG interfaces, not measurements from a physical quantum-optical QRNG. If the server endpoint fails or returns malformed bits, the UI labels the actual sample source as browser Web Crypto and displays a fallback warning rather than attributing those bits to the server. The Von Neumann and SHA-256 paths are educational post-processing demonstrations, not NIST SP 800-90B conditioning or validation. The BB84/QKD workflow is a simulator; its sample bits/bases are generated for simulation and are not a live quantum channel. Do not describe these outputs as quantum-device entropy or SP 800-90B validated hardware evidence.
 
 ## ⚡ Key Capabilities & Modules
 
@@ -20,8 +26,8 @@
 - Live active threat counter measures for Harvest-Now-Decrypt-Later (HNDL) wire interception.
 - Interactive C-SBOM risk distribution telemetry.
 
-### 2. 🧠 AI Cryptographic Auditor (Gemini 2.5 Flash Powered)
-- AI-driven automated analysis of Cryptographic Software Bills of Materials (C-SBOM).
+### 2. 🧠 AI Cryptographic Auditor (Gemini 4 Hydrogen / Helium)
+- Server-side Google Gen AI integration with Gemini 4 Hydrogen and Gemini Helium fallback for automated analysis of Cryptographic Software Bills of Materials (C-SBOM).
 - Identifies EOL software (e.g., OpenSSL 1.1.1t), Round 3 draft algorithm mismatches, and deprecated TLS ciphers.
 - Generates actionable step-by-step remediation playbooks aligned with CNSA 2.0 timelines (2024–2033).
 
@@ -47,10 +53,10 @@
 - Generates compliant OpenSSL 3.3+ diagnostic commands for testing live TLS 1.3 quantum-safe handshakes.
 
 ### 7. 🎲 QRNG & NIST SP 800-22 Test Battery (with D3 Line Chart)
-- True non-deterministic random bit extraction from quantum optical sources (Vacuum Fluctuations, Laser Phase Noise, Photon Arrival).
-- Full NIST SP 800-22 statistical test suite (Monobit, Block Frequency, Runs, Longest Run, DFT, ApEn, Cusum).
+- OS/browser CSPRNG entropy acquisition using Node.js `crypto.randomBytes` and Web Crypto `crypto.getRandomValues`; this is **not** a physical quantum-optical QRNG.
+- 7 selected NIST SP 800-22 statistical tests (not the full 15-test battery) (Monobit, Block Frequency, Runs, Longest Run, DFT, ApEn, Cusum).
 - **D3.js Real-Time Line Chart** visualizing Shannon Entropy ($H$), Min-Entropy ($H_\infty$), and NIST $p$-values across historical sampling ticks.
-- SP 800-90B continuous health monitoring with simulated hardware tampering injection.
+- Simulated hardware-tampering injection for fault-path demonstrations; SP 800-90B health tests are not implemented.
 
 ### 8. ⚡ Side-Channel Analysis & Fault Injection Lab
 - Simulates power analysis (SPA/DPA) and timing side-channel leaks in non-constant-time lattice polynomial multiplication.
@@ -69,7 +75,7 @@
 - **Data Visualization**: D3.js v7 (Heatmap matrices, multi-series time-series line charts, spectrum bars).
 - **Icons & Motion**: Lucide React, Framer Motion (`motion/react`).
 - **Backend API**: Node.js, Express, Google Gen AI SDK (`@google/genai`).
-- **Crypto Standards**: NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), NIST SP 800-22, NIST SP 800-90B, CNSA 2.0.
+- **Crypto Standards**: NIST FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), NIST SP 800-22, CNSA 2.0. SP 800-90B health-test conformance is not implemented.
 
 ---
 
